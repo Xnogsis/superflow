@@ -48,8 +48,8 @@ final class Game {
             path.subList(path.indexOf(cell) + 1, path.size()).clear();
             return;
         }
-        if (connected(active) || (puzzle.relay[cell] >= 0 && puzzle.relay[cell] != active)) return;
-        if (puzzle.terminal[cell] >= 0 && (puzzle.terminal[cell] != active || !hasRelay(active))) return;
+        if (connected(active)) return;
+        if (puzzle.terminal[cell] >= 0 && puzzle.terminal[cell] != active) return;
         for (List<Integer> other : paths) {
             int index = other.indexOf(cell);
             if (index >= 0) other.subList(index, other.size()).clear();
@@ -91,16 +91,9 @@ final class Game {
         }
     }
 
-    private boolean hasRelay(int color) {
-        for (int i = 0; i < puzzle.relay.length; i++) {
-            if (puzzle.relay[i] == color) return paths.get(color).contains(i);
-        }
-        return true;
-    }
-
     boolean connected(int color) {
         List<Integer> path = paths.get(color);
-        return path.size() > 1 && puzzle.terminal[path.get(path.size() - 1)] == color && hasRelay(color);
+        return path.size() > 1 && puzzle.terminal[path.get(path.size() - 1)] == color;
     }
 
     int links() {
