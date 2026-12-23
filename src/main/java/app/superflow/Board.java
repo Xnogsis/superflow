@@ -7,23 +7,25 @@ import java.util.List;
 
 final class Board extends View {
     private static final int[] COLORS = {
-        0xff52efc3, 0xffff806a, 0xffffd461, 0xff6dacff, 0xffd591ff,
-        0xffb7ef56, 0xffff75b7, 0xff66edff, 0xffffab52, 0xffb9bfef
+        0xff4ae2bf, 0xffff646e, 0xffffca45, 0xff558aff, 0xffb280ff,
+        0xff9ee04c, 0xfff36cca, 0xff46cffd, 0xffff903b, 0xffeaeef6
     };
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Game game;
     private final Runnable changed;
+    private final Path line = new Path();
+    private int focus = -1;
+    private float pulse;
+    private android.animation.ValueAnimator animation;
     private float unit, left, top, lastX, lastY;
 
     Board(Context context, Game game, Runnable changed) {
         super(context);
         this.game = game;
         this.changed = changed;
-        paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
-        setContentDescription("Drag between matching letters through their diamonds");
+        setContentDescription("Connect matching colors and fill the grid");
     }
 
     private float x(int cell) {
@@ -39,49 +41,50 @@ final class Board extends View {
         unit = Math.min(getWidth(), getHeight()) / (float) puzzle.size;
         left = (getWidth() - unit * puzzle.size) / 2;
         top = (getHeight() - unit * puzzle.size) / 2;
-        float radius = unit * .47f;
+        float radius = unit * .483f;
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xff1c253c);
+        paint.setColor(0xff222831);
         for (int cell = 0; cell < puzzle.terminal.length; cell++) {
-            canvas.drawRoundRect(x(cell) - radius, y(cell) - radius, x(cell) + radius,
-                    y(cell) + radius, unit * .11f, unit * .11f, paint);
+            float cx = x(cell), cy = y(cell);
+            canvas.drawRoundRect(cx - radius, cy - radius, cx + radius,
+                    cy + radius, unit * .08f, unit * .08f, paint);
         }
         paint.setStyle(Paint.Style.STROKE);
         for (int i = 0; i < puzzle.pairs; i++) {
             List<Integer> path = game.paths.get(i);
             if (path.isEmpty()) continue;
-            Path line = new Path();
+            line.rewind();
             line.moveTo(x(path.get(0)), y(path.get(0)));
             for (int cell : path) line.lineTo(x(cell), y(cell));
             paint.setColor(COLORS[i]);
-            paint.setAlpha(36);
-            paint.setStrokeWidth(unit * .49f);
+            paint.setAlpha(38);
+            paint.setStrokeWidth(unit * .78f);
             canvas.drawPath(line, paint);
             paint.setAlpha(255);
-            paint.setStrokeWidth(unit * .24f);
+            paint.setStrokeWidth(unit * .28f);
             canvas.drawPath(line, paint);
         }
         paint.setStyle(Paint.Style.FILL);
+        boolean won = game.won();
         for (int cell = 0; cell < puzzle.terminal.length; cell++) {
-            boolean diamond = puzzle.relay[cell] >= 0;
-            int color = diamond ? puzzle.relay[cell] : puzzle.terminal[cell];
+            int color = puzzle.terminal[cell];
             if (color < 0) continue;
-            float cx = x(cell), cy = y(cell);
+            float scale = color == focus || won ? pulse : 0;
             paint.setColor(COLORS[color]);
-            if (diamond) {
-                canvas.save();
-                canvas.rotate(45, cx, cy);
-                float r = unit * .2f;
-                canvas.drawRect(cx - r, cy - r, cx + r, cy + r, paint);
-                canvas.restore();
-            } else {
-                canvas.drawCircle(cx, cy, unit * .34f, paint);
-            }
-            paint.setColor(0xff101528);
-            paint.setTextSize(unit * (diamond ? .25f : .35f));
-            canvas.drawText(String.valueOf((char) ('A' + color)), cx,
-                    cy - (paint.ascent() + paint.descent()) / 2, paint);
+            canvas.drawCircle(x(cell), y(cell), unit * (.33f + .09f * scale), paint);
         }
+    }
+
+    void pulse(int color) {
+        if (animation != null) animation.cancel();
+        focus = color;
+        animation = android.animation.ValueAnimator.ofFloat(0, 1, 0);
+        animation.setDuration(game.won() ? 460 : 230);
+        animation.addUpdateListener(frame -> {
+            pulse = (float) frame.getAnimatedValue();
+            invalidate();
+        });
+        animation.start();
     }
 
     private int cellAt(float px, float py) {
@@ -111,6 +114,7 @@ final class Board extends View {
             int cell = cellAt(lastX, lastY);
             if (cell < 0 || game.won()) return false;
             game.begin(cell);
+            pulse(game.puzzle.terminal[cell]);
         } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
             game.finish(true);
         } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
@@ -121,6 +125,7 @@ final class Board extends View {
             if (action == MotionEvent.ACTION_UP) {
                 game.finish(false);
                 changed.run();
+                if (game.won() || (focus >= 0 && game.connected(focus))) pulse(focus);
             }
         }
         invalidate();
