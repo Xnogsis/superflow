@@ -57,9 +57,12 @@ final class Game {
         path.add(cell);
     }
 
-    // Touch dragging treats other pipes as obstacles. The two possible one-cell
-    // bends let a diagonal finger sample follow an available orthogonal corner.
-    // Longer jumps are never inferred; the View samples movement along the swipe.
+    // Touch dragging treats other pipes as obstacles. Follow adjacent samples,
+    // choose an available diagonal bend, or catch up locally after the finger
+    // crossed a blocked cell. Never infer a distant or unbounded route.
+    private static final int DRAG_MAX_GAP = 4;
+    private static final int DRAG_MAX_STEPS = 6;
+
     void dragTo(int cell, boolean horizontalFirst) {
         if (active < 0 || cell < 0 || cell >= puzzle.terminal.length) return;
         List<Integer> path = paths.get(active);
@@ -70,7 +73,10 @@ final class Game {
             return;
         }
         int n = puzzle.size;
-        if (Math.abs(head / n - cell / n) != 1 || Math.abs(head % n - cell % n) != 1) return;
+        if (Math.abs(head / n - cell / n) != 1 || Math.abs(head % n - cell % n) != 1) {
+            catchUp(path, head, cell, horizontalFirst);
+            return;
+        }
         int horizontal = head / n * n + cell % n;
         int vertical = cell / n * n + head % n;
         int first = horizontalFirst ? horizontal : vertical;
@@ -86,6 +92,58 @@ final class Game {
         if (bend < 0) return;
         extend(bend);
         extend(cell);
+    }
+
+    private void catchUp(List<Integer> path, int head, int target, boolean horizontalFirst) {
+        int gap = puzzle.distance(head, target);
+        if (gap > DRAG_MAX_GAP) return;
+        // Re-entering our own recent trail retraces it, without cutting through
+        // the board or adding a loop. Other cells require an actual clear route.
+        int index = path.indexOf(target);
+        if (index >= 0) {
+            if (path.size() - 1 - index <= DRAG_MAX_STEPS) {
+                while (path.size() > index + 1) extend(path.get(path.size() - 2));
+            }
+            return;
+        }
+        if (connected(active)) return;
+        int limit = Math.min(DRAG_MAX_STEPS, gap + 2);
+        int n = puzzle.size;
+        int[] previous = new int[n * n];
+        int[] depth = new int[n * n];
+        int[] queue = new int[n * n];
+        Arrays.fill(previous, -1);
+        previous[head] = head;
+        queue[0] = head;
+        int count = 1;
+        for (int i = 0; i < count && previous[target] == -1; i++) {
+            int from = queue[i];
+            if (depth[from] >= limit) continue;
+            // Prefer heading toward the finger; use its movement axis to break
+            // ties. BFS still guarantees a shortest, local non-crossing route.
+            int row = from / n, col = from % n;
+            int h = col < target % n ? 1 : -1;
+            int v = row < target / n ? 1 : -1;
+            int[][] offsets = horizontalFirst
+                    ? new int[][]{{0, h}, {v, 0}, {-v, 0}, {0, -h}}
+                    : new int[][]{{v, 0}, {0, h}, {0, -h}, {-v, 0}};
+            for (int[] offset : offsets) {
+                int r = row + offset[0], c = col + offset[1];
+                if (r < 0 || c < 0 || r >= n || c >= n) continue;
+                int next = r * n + c;
+                if (previous[next] != -1 || !dragCellFree(next) || path.contains(next)
+                        || (next != target && puzzle.terminal[next] >= 0)) continue;
+                if (depth[from] + 1 + puzzle.distance(next, target) > limit) continue;
+                previous[next] = from;
+                depth[next] = depth[from] + 1;
+                queue[count++] = next;
+                if (next == target) break;
+            }
+        }
+        if (previous[target] == -1) return;
+        int[] route = new int[depth[target]];
+        for (int at = target, i = route.length - 1; i >= 0; i--, at = previous[at]) route[i] = at;
+        for (int step : route) extend(step);
     }
 
     private boolean dragCellFree(int cell) {

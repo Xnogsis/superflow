@@ -158,12 +158,8 @@ final class Board extends View {
     }
 
     private void trace(float px, float py) {
-        float dx = px - lastX, dy = py - lastY;
-        int steps = (int) (Math.max(Math.abs(dx), Math.abs(dy)) * 4 / unit) + 1;
-        for (int i = 1; i <= steps; i++) {
-            int cell = cellAt(lastX + dx * i / steps, lastY + dy * i / steps);
-            if (cell >= 0) game.dragTo(cell, Math.abs(dx) >= Math.abs(dy));
-        }
+        if (unit > 0) DragTracker.trace(game, (lastX - left) / unit, (lastY - top) / unit,
+                (px - left) / unit, (py - top) / unit);
         lastX = px;
         lastY = py;
     }
