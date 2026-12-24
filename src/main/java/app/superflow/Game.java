@@ -77,18 +77,36 @@ final class Game {
         }
     }
 
-    void hint() {
+    int hintColor() {
         for (int i = 0; i < paths.size(); i++) {
             List<Integer> target = puzzle.solution.get(i);
-            if (connected(i) && paths.get(i).size() == target.size() && paths.get(i).containsAll(target)) continue;
-            snapshot();
-            for (List<Integer> path : paths) {
-                if (!Collections.disjoint(path, target)) path.clear();
-            }
-            paths.set(i, new ArrayList<>(target));
-            finish(false);
-            return;
+            if (!connected(i) || paths.get(i).size() != target.size()
+                    || !paths.get(i).containsAll(target)) return i;
         }
+        return -1;
+    }
+
+    int[] nudge(int color) {
+        List<Integer> target = puzzle.solution.get(color);
+        List<Integer> path = paths.get(color);
+        boolean reverse = !path.isEmpty() && path.get(0).equals(target.get(target.size() - 1));
+        int head = reverse ? target.size() - 1 : 0;
+        int step = reverse ? -1 : 1;
+        for (int i = 1; i < Math.min(path.size(), target.size() - 1); i++) {
+            if (!path.get(i).equals(target.get(head + step))) break;
+            head += step;
+        }
+        return new int[]{target.get(head), target.get(head + step)};
+    }
+
+    void reveal(int color) {
+        List<Integer> target = puzzle.solution.get(color);
+        snapshot();
+        for (List<Integer> path : paths) {
+            if (!Collections.disjoint(path, target)) path.clear();
+        }
+        paths.set(color, new ArrayList<>(target));
+        finish(false);
     }
 
     boolean connected(int color) {

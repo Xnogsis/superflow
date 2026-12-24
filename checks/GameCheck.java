@@ -7,6 +7,8 @@ public class GameCheck {
 
     static int check(int size, int pairs, int mode, long seed) {
         Puzzle puzzle = new Puzzle(size, pairs, mode, seed);
+        Puzzle restored = new Puzzle(size, pairs, puzzle.solution);
+        assert Arrays.equals(restored.terminal, puzzle.terminal);
         Solver solver = new Solver(size, pairs);
         assert solver.unique(puzzle.terminal);
         int cost = solver.difficulty();
@@ -22,7 +24,12 @@ public class GameCheck {
         assert game.won() && game.moves == pairs;
         game.undo();
         assert !game.won();
-        game.hint();
+        int color = game.hintColor();
+        int[] nudge = game.nudge(color);
+        assert puzzle.distance(nudge[0], nudge[1]) == 1;
+        assert puzzle.solution.get(color).containsAll(Arrays.asList(nudge[0], nudge[1]));
+        assert !game.won();
+        game.reveal(color);
         assert game.won();
         checked++;
         return cost;

@@ -16,6 +16,9 @@ import org.json.*;
 public class MainActivity extends Activity {
     private static final int MINT = 0xff4ae2bf;
     private static final int INK = 0xff101319;
+    private static final int SURFACE = 0xff222831;
+    private static final int WHITE = 0xfff0f3f8;
+    private static final int MUTED = 0xffaeb8c8;
     private static final String[] MODES = {"Easy", "Medium", "Hard"};
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Future<?> pending;
@@ -23,7 +26,10 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private Game game;
     private Board board;
-    private View undo, next, hint;
+    private View undo, next;
+    private ImageButton hint;
+    private int preview = -1;
+    private boolean subpage;
     private int level, difficulty, size, pairs;
     private long seed;
     private String key;
@@ -59,7 +65,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (game != null || pending != null) menu();
+        if (game != null || pending != null || subpage) menu();
         else super.onBackPressed();
     }
 
@@ -91,11 +97,7 @@ public class MainActivity extends Activity {
         button.setText(title);
         button.setTextSize(16);
         button.setPadding(dp(2), 0, dp(2), 0);
-        button.setTextColor(primary ? INK : 0xffe7ebff);
-        GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(15));
-        background.setColor(primary ? MINT : 0xff262d38);
-        button.setBackground(background);
+        style(button, primary);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
         params.setMargins(dp(3), dp(4), dp(3), dp(4));
         row.addView(button, params);
@@ -103,12 +105,26 @@ public class MainActivity extends Activity {
         return button;
     }
 
+    private android.graphics.drawable.Drawable control(int color, int radius) {
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(radius));
+        background.setColor(color);
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x337a879c), background, null);
+    }
+
+    private void style(Button button, boolean selected) {
+        button.setTextColor(selected ? INK : WHITE);
+        button.setBackground(control(selected ? MINT : SURFACE, 12));
+        button.setSelected(selected);
+    }
+
     private void show(View screen) {
         root.removeAllViews();
         root.addView(screen);
         screen.setAlpha(0);
         screen.setTranslationY(dp(12));
-        screen.animate().translationY(0).alpha(1).setDuration(230).start();
+        screen.animate().translationY(0).alpha(1).setDuration(160).start();
     }
 
     private void menu() {
@@ -116,37 +132,55 @@ public class MainActivity extends Activity {
         pending = null;
         game = null;
         board = null;
+        subpage = false;
         LinearLayout home = layout(true);
-        home.setPadding(dp(22), dp(16), dp(22), dp(16));
+        home.setPadding(dp(24), dp(12), dp(24), dp(12));
+        LinearLayout brand = layout(false);
+        home.addView(brand);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.icon);
-        home.addView(logo, dp(136), dp(136));
-        logo.setRotation(-18);
-        logo.animate().rotation(0).setDuration(450).start();
-        TextView name = label(home, "Superflow", 44, 0xfff0f3f8);
-        name.setTypeface(Typeface.create("sans-serif-rounded", Typeface.BOLD));
-        name.setLetterSpacing(-.045f);
-        name.setPadding(0, 0, 0, dp(34));
+        brand.addView(logo, dp(64), dp(64));
+        TextView name = label(brand, "Superflow", 34, WHITE);
+        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        name.setLetterSpacing(-.04f);
         LinearLayout primary = layout(false);
         home.addView(primary);
-        boolean advance = prefs.getBoolean("complete", false) && level > 0 && level < 60;
-        String title = level > 0 ? "Play   ·   " + (advance ? level + 1 : level) : "Continue";
-        button(primary, title, true, () -> {
-            if (advance) campaign(level + 1);
-            else resume();
-        });
+        int last = prefs.getInt("campaign", level > 0 ? level : 1);
+        int selected = last < 60 && prefs.getBoolean("solved" + last, false) ? last + 1 : last;
+        button(primary, "Play level " + selected, true, () -> campaign(selected));
         LinearLayout modes = layout(false);
         home.addView(modes);
-        button(modes, "Levels", false, this::levels);
-        button(modes, "Daily", false, () -> play(-1, 8, 6, 2, LocalDate.now().toEpochDay()));
+        styleMenu(button(modes, "Levels", false, this::levels));
+        long today = LocalDate.now().toEpochDay();
+        boolean dailySaved = prefs.contains(puzzleKey(-1, 8, 6, 2, today) + "/layout");
+        styleMenu(button(modes, dailySaved ? "Continue daily" : "Daily", false, () -> play(-1, 8, 6, 2, today)));
         LinearLayout create = layout(false);
         home.addView(create);
-        button(create, "Create puzzle", false, this::custom);
-        if (level == 0) label(home, size + " × " + size + "   ·   " + MODES[difficulty] + "   ·   " + seed, 13, 0xff9eacbe);
+        styleMenu(button(create, "Create puzzle", false, this::custom));
+        if (prefs.contains("custom-seed") || level == 0) {
+            LinearLayout existing = layout(false);
+            home.addView(existing);
+            styleMenu(button(existing, "Continue custom", false, () -> play(0, prefs.getInt("custom-size", size),
+                    prefs.getInt("custom-pairs", pairs), prefs.getInt("custom-mode", difficulty),
+                    prefs.getLong("custom-seed", seed))));
+        }
+        Switch marks = new Switch(this);
+        marks.setText("Endpoint symbols");
+        marks.setTextColor(MUTED);
+        marks.setChecked(prefs.getBoolean("marks", false));
+        marks.setMinHeight(dp(48));
+        marks.setPadding(dp(6), dp(4), dp(6), dp(4));
+        home.addView(marks, -1, -2);
+        marks.setOnCheckedChangeListener((view, enabled) -> prefs.edit().putBoolean("marks", enabled).apply());
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(home);
         show(scroll);
+    }
+
+    private void styleMenu(Button item) {
+        item.setBackground(control(0xff1b2028, 12));
+        item.setStateListAnimator(null);
     }
 
     private void resume() {
@@ -154,28 +188,55 @@ public class MainActivity extends Activity {
         else play(level, size, pairs, difficulty, seed);
     }
 
+    private String puzzleKey(int number, int width, int colors, int mode, long code) {
+        return "v2/" + number + "/" + width + "/" + colors + "/" + mode + "/" + code;
+    }
+
     private void play(int number, int width, int colors, int mode, long code) {
+        String slot = puzzleKey(number, width, colors, mode, code);
+        String layout = prefs.getString(slot + "/layout", null);
+        if (layout != null) {
+            try {
+                open(new Puzzle(width, colors, decode(new JSONArray(layout))), number, mode, code, slot);
+                return;
+            } catch (JSONException | IllegalArgumentException invalid) {
+                prefs.edit().remove(slot + "/layout").apply();
+            }
+        }
+        subpage = false;
         LinearLayout loading = layout(true);
-        loading.addView(new ProgressBar(this), dp(42), dp(42));
+        ProgressBar indicator = new ProgressBar(this);
+        indicator.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(MUTED));
+        loading.addView(indicator, dp(28), dp(28));
         show(loading);
         pending = worker.submit(() -> {
             Puzzle puzzle = new Puzzle(width, colors, mode, code);
             runOnUiThread(() -> {
                 if (isDestroyed() || loading.getParent() != root) return;
-                pending = null;
-                level = number;
-                difficulty = mode;
-                seed = code;
-                size = width;
-                pairs = colors;
-                key = "v2/" + number + "/" + width + "/" + colors + "/" + mode + "/" + code;
-                game = new Game(puzzle);
-                restore();
-                prefs.edit().putInt("level", number).putInt("size", width).putInt("pairs", colors)
-                        .putInt("mode", mode).putLong("seed", code).apply();
-                displayBoard();
+                prefs.edit().putString(slot + "/layout", new JSONArray(puzzle.solution).toString()).apply();
+                open(puzzle, number, mode, code, slot);
             });
         });
+    }
+
+    private void open(Puzzle puzzle, int number, int mode, long code, String slot) {
+        pending = null;
+        subpage = false;
+        level = number;
+        difficulty = mode;
+        seed = code;
+        size = puzzle.size;
+        pairs = puzzle.pairs;
+        key = slot;
+        game = new Game(puzzle);
+        restore();
+        SharedPreferences.Editor edit = prefs.edit().putInt("level", number).putInt("size", size)
+                .putInt("pairs", pairs).putInt("mode", mode).putLong("seed", code);
+        if (number > 0) edit.putInt("campaign", Math.max(prefs.getInt("campaign", 1), number));
+        if (number == 0) edit.putInt("custom-size", size).putInt("custom-pairs", pairs)
+                .putInt("custom-mode", mode).putLong("custom-seed", code);
+        edit.apply();
+        displayBoard();
     }
 
     private ImageButton tool(LinearLayout bar, int drawable, String title, Runnable action) {
@@ -183,6 +244,7 @@ public class MainActivity extends Activity {
         icon.setImageResource(drawable);
         icon.setBackgroundResource(android.R.color.transparent);
         icon.setContentDescription(title);
+        icon.setTooltipText(title);
         icon.setOnClickListener(view -> action.run());
         bar.addView(icon, dp(56), dp(56));
         return icon;
@@ -192,7 +254,8 @@ public class MainActivity extends Activity {
         boolean wide = getResources().getConfiguration().screenWidthDp >
                 getResources().getConfiguration().screenHeightDp;
         LinearLayout screen = layout(!wide);
-        board = new Board(this, game, this::refresh);
+        preview = -1;
+        board = new Board(this, game, prefs.getBoolean("marks", false), this::refresh);
         screen.addView(board, wide ? new LinearLayout.LayoutParams(0, -1, 1)
                 : new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout tools = layout(wide);
@@ -202,59 +265,104 @@ public class MainActivity extends Activity {
             game.undo();
             refresh();
         });
-        tool(tools, R.drawable.reset, "Restart", () -> new AlertDialog.Builder(this)
-                .setMessage("Restart puzzle?").setNegativeButton("Cancel", null)
-                .setPositiveButton("Restart", (dialog, which) -> {
-                    game = new Game(game.puzzle);
-                    displayBoard();
-                }).show());
-        hint = tool(tools, R.drawable.hint, "Hint", () -> {
-            game.hint();
-            board.pulse(-1);
-            refresh();
+        tool(tools, R.drawable.reset, "Restart", this::confirmRestart);
+        hint = tool(tools, R.drawable.hint, "Show a nudge", () -> {
+            if (preview >= 0) {
+                int color = preview;
+                game.reveal(color);
+                refresh();
+                board.pulse(color);
+                return;
+            }
+            preview = game.hintColor();
+            if (preview < 0) return;
+            board.nudge(preview);
+            hint.setImageResource(R.drawable.reveal);
+            hint.setContentDescription("Reveal route");
+            hint.setTooltipText("Reveal route");
         });
         next = tool(tools, R.drawable.next, "Next puzzle", () -> {
             if (level > 0 && level < 60) campaign(level + 1);
             else if (level == 0) play(0, size, pairs, difficulty, randomSeed());
             else menu();
         });
-        next.setBackgroundColor(MINT);
+        next.setBackground(control(SURFACE, 12));
         next.setVisibility(View.GONE);
         show(screen);
         refresh();
     }
 
+    private void confirmRestart() {
+        LinearLayout content = layout(true);
+        content.setPadding(dp(16), dp(12), dp(16), dp(12));
+        label(content, "Restart puzzle?", 19, WHITE);
+        LinearLayout actions = layout(false);
+        content.addView(actions);
+        Dialog dialog = new Dialog(this);
+        dialog.setContentView(content);
+        dialog.getWindow().setBackgroundDrawable(control(INK, 15));
+        dialog.getWindow().setLayout(Math.min(dp(330), root.getWidth() - dp(24)), -2);
+        button(actions, "Cancel", false, dialog::dismiss);
+        button(actions, "Restart", true, () -> {
+            dialog.dismiss();
+            game = new Game(game.puzzle);
+            displayBoard();
+        });
+        dialog.show();
+    }
+
     private void refresh() {
-        board.invalidate();
+        preview = -1;
+        board.clearPreview();
+        hint.setImageResource(R.drawable.hint);
+        hint.setContentDescription("Show a nudge");
+        hint.setTooltipText("Show a nudge");
         boolean done = game.won();
         if (done && next.getVisibility() != View.VISIBLE) {
             next.setScaleX(0);
             next.setScaleY(0);
-            next.animate().scaleX(1).scaleY(1).setDuration(300).start();
+            next.animate().scaleX(1).scaleY(1).setDuration(190).start();
         }
         next.setVisibility(done ? View.VISIBLE : View.GONE);
         hint.setVisibility(done ? View.GONE : View.VISIBLE);
         undo.setEnabled(!game.history.isEmpty());
         undo.setAlpha(undo.isEnabled() ? 1 : .35f);
-        SharedPreferences.Editor editor = prefs.edit().putBoolean("complete", done);
+        SharedPreferences.Editor editor = prefs.edit();
         editor.putString(key, new JSONArray(game.paths).toString()).putInt(key + "/moves", game.moves);
+        editor.putString(key + "/undo", new JSONArray(game.history).toString());
         if (done && level > 0) editor.putBoolean("solved" + level, true);
         editor.apply();
+    }
+
+    private List<List<Integer>> decode(JSONArray array) throws JSONException {
+        List<List<Integer>> paths = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONArray row = array.getJSONArray(i);
+            List<Integer> path = new ArrayList<>();
+            for (int j = 0; j < row.length(); j++) path.add(row.getInt(j));
+            paths.add(path);
+        }
+        return paths;
     }
 
     private void restore() {
         String encoded = prefs.getString(key, null);
         if (encoded == null) return;
         try {
-            JSONArray paths = new JSONArray(encoded);
-            for (int i = 0; i < game.puzzle.pairs; i++) {
-                JSONArray path = paths.getJSONArray(i);
-                if (path.length() == 0) continue;
-                game.begin(path.getInt(0));
-                for (int j = 1; j < path.length(); j++) game.extend(path.getInt(j));
+            List<List<Integer>> paths = decode(new JSONArray(encoded));
+            for (List<Integer> path : paths) {
+                if (path.isEmpty()) continue;
+                game.begin(path.get(0));
+                for (int j = 1; j < path.size(); j++) game.extend(path.get(j));
                 game.finish(false);
             }
             game.history.clear();
+            JSONArray history = new JSONArray(prefs.getString(key + "/undo", "[]"));
+            for (int i = 0; i < history.length(); i++) {
+                List<List<Integer>> entry = decode(history.getJSONArray(i));
+                if (entry.size() != game.puzzle.pairs) break;
+                game.history.addLast(entry);
+            }
             game.moves = prefs.getInt(key + "/moves", 0);
         } catch (JSONException | IndexOutOfBoundsException invalid) {
             game = new Game(game.puzzle);
@@ -267,82 +375,120 @@ public class MainActivity extends Activity {
         play(number, size, size - mode, mode, number);
     }
 
-    private void levels() {
-        LinearLayout list = layout(true);
+    private LinearLayout page(String title) {
+        subpage = true;
+        LinearLayout screen = layout(true);
+        screen.setGravity(Gravity.TOP);
+        LinearLayout heading = layout(false);
+        screen.addView(heading);
+        tool(heading, R.drawable.back, "Main menu", this::menu);
+        TextView name = new TextView(this);
+        name.setText(title);
+        name.setTextSize(23);
+        name.setTextColor(WHITE);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        heading.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout content = layout(true);
+        content.setPadding(dp(12), dp(12), dp(12), dp(12));
         ScrollView scroll = new ScrollView(this);
-        scroll.addView(list);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Levels").setView(scroll).create();
+        scroll.addView(content);
+        screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        show(screen);
+        return content;
+    }
+
+    private void levels() {
+        LinearLayout list = page("Levels");
+        int last = prefs.getInt("campaign", level > 0 ? level : 1);
+        int current = last < 60 && prefs.getBoolean("solved" + last, false) ? last + 1 : last;
         for (int size = 5; size <= 10; size++) {
-            label(list, size + " × " + size, 16, MINT);
+            label(list, size + " × " + size, 16, MUTED);
             for (int row = 0; row < 2; row++) {
                 LinearLayout line = layout(false);
                 list.addView(line);
                 for (int col = 1; col <= 5; col++) {
                     int number = (size - 5) * 10 + row * 5 + col;
                     boolean solved = prefs.getBoolean("solved" + number, false);
-                    button(line, number + (solved ? " ✓" : ""), number == level, () -> {
-                        dialog.dismiss();
-                        campaign(number);
-                    });
+                    button(line, number + (solved ? " ✓" : ""), number == current, () -> campaign(number));
                 }
             }
         }
-        dialog.show();
     }
 
     private long randomSeed() {
         return new Random().nextInt(1000000000);
     }
 
-    private SeekBar slider(LinearLayout form, int min, int max, int value) {
-        SeekBar slider = new SeekBar(this);
-        slider.setMin(min);
-        slider.setMax(max);
-        slider.setProgress(value);
-        form.addView(slider, -1, dp(48));
-        return slider;
+    private void choices(LinearLayout row, String[] options, int selected,
+                        java.util.function.IntConsumer change) {
+        row.removeAllViews();
+        Button[] buttons = new Button[options.length];
+        for (int i = 0; i < options.length; i++) {
+            int index = i;
+            buttons[i] = button(row, options[i], i == selected, () -> {
+                for (int j = 0; j < options.length; j++) style(buttons[j], j == index);
+                change.accept(index);
+            });
+        }
     }
 
     private void custom() {
-        LinearLayout form = layout(true);
-        form.setPadding(dp(16), 0, dp(16), dp(8));
-        TextView boardSize = label(form, "", 16, MINT);
-        SeekBar size = slider(form, 5, 10, this.size);
-        TextView count = label(form, "", 16, MINT);
-        SeekBar pairs = slider(form, this.size - 2, this.size, this.pairs);
-        TextView challenge = label(form, "", 16, MINT);
-        SeekBar mode = slider(form, 0, 2, difficulty);
-        SeekBar.OnSeekBarChangeListener listener = new SeekBar.OnSeekBarChangeListener() {
+        LinearLayout form = page("Create puzzle");
+        int initialSize = prefs.getInt("custom-size", size);
+        int initialPairs = prefs.getInt("custom-pairs", pairs);
+        int[] selection = {initialSize, initialPairs - initialSize + 2, prefs.getInt("custom-mode", difficulty)};
+        TextView dimensions = label(form, initialSize + " × " + initialSize, 17, WHITE);
+        SeekBar size = new SeekBar(this);
+        size.setMin(5);
+        size.setMax(10);
+        size.setProgress(initialSize);
+        size.setContentDescription("Board size");
+        form.addView(size, -1, dp(48));
+        label(form, "Pairs", 14, MUTED);
+        LinearLayout pairs = layout(false);
+        form.addView(pairs);
+        setPairChoices(pairs, selection);
+        size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onStartTrackingTouch(SeekBar bar) {}
             public void onStopTrackingTouch(SeekBar bar) {}
-            public void onProgressChanged(SeekBar bar, int progress, boolean user) {
-                int n = size.getProgress();
-                if (bar == size) {
-                    pairs.setMax(n);
-                    pairs.setMin(n - 2);
-                    pairs.setMax(n);
-                }
-                boardSize.setText(n + " × " + n);
-                count.setText(pairs.getProgress() + " pairs");
-                challenge.setText(MODES[mode.getProgress()]);
+            public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                selection[0] = value;
+                dimensions.setText(value + " × " + value);
+                setPairChoices(pairs, selection);
             }
-        };
-        size.setOnSeekBarChangeListener(listener);
-        pairs.setOnSeekBarChangeListener(listener);
-        mode.setOnSeekBarChangeListener(listener);
-        listener.onProgressChanged(size, size.getProgress(), false);
+        });
+        label(form, "Difficulty", 14, MUTED);
+        LinearLayout difficulty = layout(false);
+        form.addView(difficulty);
+        choices(difficulty, MODES, selection[2], choice -> selection[2] = choice);
         EditText code = new EditText(this);
-        code.setHint("Seed (blank for random)");
+        code.setSingleLine(true);
+        code.setHint("Seed (optional)");
+        code.setHintTextColor(MUTED);
+        code.setTextColor(WHITE);
+        code.setSelectAllOnFocus(true);
         code.setInputType(InputType.TYPE_CLASS_NUMBER);
+        code.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789"));
         code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(9)});
+        if (prefs.contains("custom-seed")) code.setText(Long.toString(prefs.getLong("custom-seed", 0)));
+        form.setFocusableInTouchMode(true);
+        form.requestFocus();
         form.addView(code, -1, dp(56));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(form);
-        new AlertDialog.Builder(this).setTitle("Create puzzle").setView(scroll)
-                .setNegativeButton("Cancel", null).setPositiveButton("Generate", (dialog, which) -> {
-                    String input = code.getText().toString();
-                    play(0, size.getProgress(), pairs.getProgress(), mode.getProgress(),
-                            input.isEmpty() ? randomSeed() : Long.parseLong(input));
-                }).show();
+        LinearLayout generate = layout(false);
+        form.addView(generate);
+        button(generate, "Random", false, () -> code.setText(""));
+        button(generate, "Generate", true, () -> {
+            String input = code.getText().toString();
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(code.getWindowToken(), 0);
+            play(0, selection[0], selection[0] - 2 + selection[1], selection[2],
+                    input.isEmpty() ? randomSeed() : Long.parseLong(input));
+        });
+    }
+
+    private void setPairChoices(LinearLayout row, int[] selection) {
+        int n = selection[0];
+        choices(row, new String[]{"" + (n - 2), "" + (n - 1), "" + n},
+                selection[1], choice -> selection[1] = choice);
     }
 }
