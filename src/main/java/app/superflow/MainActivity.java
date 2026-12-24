@@ -65,8 +65,8 @@ public class MainActivity extends Activity {
         setContentView(root);
         level = prefs.getInt("level", 1);
         size = Math.max(5, Math.min(10, prefs.getInt("size", 5)));
-        pairs = Math.min(size, Math.max(size - 2, prefs.getInt("pairs", 5)));
         difficulty = PlayRequest.coerceMode(size, prefs.getInt("mode", 0));
+        pairs = PlayRequest.coercePairs(size, prefs.getInt("pairs", 5), difficulty);
         seed = prefs.getLong("seed", 1);
         prefs.edit().putInt("campaign", CampaignProgress.highestVisited(prefs.getAll())).apply();
         PlayRequest request = saved == null ? null : PlayRequest.fromState(saved.getLongArray("puzzleRequest"));
@@ -441,7 +441,25 @@ public class MainActivity extends Activity {
         loading.addView(indicator, dp(28), dp(28));
         show(loading);
         pending = worker.submit(() -> {
-            Puzzle puzzle = new Puzzle(width, colors, mode, code);
+            final Puzzle puzzle;
+            try {
+                puzzle = new Puzzle(width, colors, mode, code);
+            } catch (CancellationException cancelled) {
+                return;
+            } catch (RuntimeException error) {
+                android.util.Log.e("Superflow", "Puzzle generation failed", error);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || activeRequest != request || loading.getParent() != root) return;
+                    pending = null;
+                    loading.removeAllViews();
+                    label(loading, "Couldn't generate this puzzle.", 17, WHITE);
+                    LinearLayout actions = layout(false);
+                    loading.addView(actions, -1, -2);
+                    button(actions, "Back", false, this::menu);
+                    button(actions, "Retry", true, () -> play(request));
+                });
+                return;
+            }
             runOnUiThread(() -> {
                 if (isDestroyed() || activeRequest != request || loading.getParent() != root) return;
                 prefs.edit().putString(slot + "/layout", new JSONArray(puzzle.solution).toString()).apply();
@@ -707,19 +725,6 @@ public class MainActivity extends Activity {
         return new Random().nextInt(1000000000);
     }
 
-    private void choices(LinearLayout row, String[] options, int selected,
-                        java.util.function.IntConsumer change) {
-        row.removeAllViews();
-        Button[] buttons = new Button[options.length];
-        for (int i = 0; i < options.length; i++) {
-            int index = i;
-            buttons[i] = button(row, options[i], i == selected, () -> {
-                for (int j = 0; j < options.length; j++) style(buttons[j], j == index);
-                change.accept(index);
-            });
-        }
-    }
-
     private PlayRequest savedCustom() {
         return PlayRequest.custom(prefs.getInt("custom-size", size), prefs.getInt("custom-pairs", pairs),
                 prefs.getInt("custom-mode", difficulty), prefs.getLong("custom-seed", seed));
@@ -729,7 +734,7 @@ public class MainActivity extends Activity {
         LinearLayout form = page("Create puzzle");
         PlayRequest saved = savedCustom();
         int initialSize = saved.width;
-        int[] selection = {initialSize, saved.colors - initialSize + 2, saved.mode};
+        int[] selection = {initialSize, saved.colors, saved.mode};
         TextView dimensions = label(form, initialSize + " × " + initialSize, 17, WHITE);
         SeekBar size = new SeekBar(this);
         size.setMin(5);
@@ -737,24 +742,30 @@ public class MainActivity extends Activity {
         size.setProgress(initialSize);
         size.setContentDescription("Board size");
         form.addView(size, -1, dp(48));
-        label(form, "Pairs", 14, MUTED);
-        LinearLayout pairs = layout(false);
-        form.addView(pairs);
-        setPairChoices(pairs, selection);
         label(form, "Difficulty", 14, MUTED);
         LinearLayout difficulty = layout(true);
         form.addView(difficulty, -1, -2);
-        setDifficultyChoices(difficulty, selection);
+        label(form, "Pairs", 14, MUTED);
+        LinearLayout pairs = layout(true);
+        form.addView(pairs, -1, -2);
+        Runnable updatePairs = () -> {
+            selection[1] = PlayRequest.coercePairs(selection[0], selection[1], selection[2]);
+            setPairChoices(pairs, selection);
+        };
+        setDifficultyChoices(difficulty, selection, updatePairs);
+        updatePairs.run();
         size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onStartTrackingTouch(SeekBar bar) {}
             public void onStopTrackingTouch(SeekBar bar) {}
             public void onProgressChanged(SeekBar bar, int value, boolean user) {
-                boolean changedModes = PlayRequest.maxMode(selection[0]) != PlayRequest.maxMode(value);
+                int oldSize = selection[0];
+                boolean changedModes = PlayRequest.maxMode(oldSize) != PlayRequest.maxMode(value);
+                if (selection[1] >= oldSize - 2) selection[1] += value - oldSize;
                 selection[0] = value;
                 selection[2] = PlayRequest.coerceMode(value, selection[2]);
                 dimensions.setText(value + " × " + value);
-                setPairChoices(pairs, selection);
-                if (changedModes) setDifficultyChoices(difficulty, selection);
+                updatePairs.run();
+                if (changedModes) setDifficultyChoices(difficulty, selection, updatePairs);
             }
         });
         EditText code = new EditText(this);
@@ -777,12 +788,12 @@ public class MainActivity extends Activity {
             String input = code.getText().toString();
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(code.getWindowToken(), 0);
-            play(PlayRequest.custom(selection[0], selection[0] - 2 + selection[1], selection[2],
+            play(PlayRequest.custom(selection[0], selection[1], selection[2],
                     input.isEmpty() ? randomSeed() : Long.parseLong(input)));
         });
     }
 
-    private void setDifficultyChoices(LinearLayout container, int[] selection) {
+    private void setDifficultyChoices(LinearLayout container, int[] selection, Runnable updatePairs) {
         container.removeAllViews();
         int max = PlayRequest.maxMode(selection[0]);
         Button[] buttons = new Button[max + 1];
@@ -797,14 +808,37 @@ public class MainActivity extends Activity {
             buttons[mode] = button(row, MODES[mode], mode == selection[2], () -> {
                 selection[2] = choice;
                 for (int i = 0; i < buttons.length; i++) style(buttons[i], i == choice);
+                updatePairs.run();
             });
         }
         if (max == PlayRequest.HARD) label(container, "More difficulties at 8 × 8 or larger", 13, MUTED);
     }
 
-    private void setPairChoices(LinearLayout row, int[] selection) {
-        int n = selection[0];
-        choices(row, new String[]{"" + (n - 2), "" + (n - 1), "" + n},
-                selection[1], choice -> selection[1] = choice);
+    private void setPairChoices(LinearLayout container, int[] selection) {
+        container.removeAllViews();
+        int n = selection[0], mode = selection[2];
+        ArrayList<Integer> sparse = new ArrayList<>();
+        for (int p = 3; p <= 5; p++)
+            if (PlayRequest.sparseSupported(n, p, mode)) sparse.add(p);
+        Map<Integer, Button> buttons = new LinkedHashMap<>();
+        if (!sparse.isEmpty()) {
+            label(container, "Sparse · long routes", 13, MUTED);
+            LinearLayout row = layout(false);
+            container.addView(row, -1, -2);
+            for (int p : sparse) addPairButton(row, p, selection, buttons);
+            label(container, "Standard", 13, MUTED);
+        }
+        LinearLayout standard = layout(false);
+        container.addView(standard, -1, -2);
+        for (int p = n - 2; p <= n; p++) addPairButton(standard, p, selection, buttons);
+    }
+
+    private void addPairButton(LinearLayout row, int pairs, int[] selection, Map<Integer, Button> buttons) {
+        Button option = button(row, Integer.toString(pairs), pairs == selection[1], () -> {
+            selection[1] = pairs;
+            buttons.forEach((count, item) -> style(item, count == pairs));
+        });
+        option.setContentDescription(pairs + " pairs" + (pairs < selection[0] - 2 ? ", sparse" : ""));
+        buttons.put(pairs, option);
     }
 }

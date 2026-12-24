@@ -164,6 +164,7 @@ final class Generator {
     }
 
     static Generator generate(int size, int pairs, int mode, long seed) {
+        if (SparseGenerator.supports(size, pairs, mode)) return SparseGenerator.generate(size, pairs, mode, seed);
         if (size < 5 || size > 10 || pairs < size - 2 || pairs > size || mode < 0 || mode > 4 || (mode > 2 && size < 8))
             throw new IllegalArgumentException();
         if (mode > 2) return advanced(size, pairs, mode, seed);

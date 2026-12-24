@@ -50,10 +50,21 @@ final class PlayRequest {
         return Math.max(0, Math.min(maxMode(size), mode));
     }
 
+    static boolean sparseSupported(int size, int colors, int mode) {
+        return size >= ADVANCED_MIN_SIZE && size <= 10 && colors >= 3 && colors <= 5
+                && colors < size - 2 && mode >= EXPERT && mode <= MASTER
+                && SparseGenerator.supports(size, colors, mode);
+    }
+
+    static int coercePairs(int size, int colors, int mode) {
+        if (sparseSupported(size, colors, mode)) return colors;
+        return Math.max(size - 2, Math.min(size, colors));
+    }
+
     static PlayRequest custom(int width, int colors, int mode, long seed) {
         int size = Math.max(5, Math.min(10, width));
-        return new PlayRequest(0, size, Math.max(size - 2, Math.min(size, colors)),
-                coerceMode(size, mode), seed);
+        mode = coerceMode(size, mode);
+        return new PlayRequest(0, size, coercePairs(size, colors, mode), mode, seed);
     }
 
     static PlayRequest daily(LocalDate date) {
@@ -71,8 +82,10 @@ final class PlayRequest {
     static PlayRequest fromState(long[] state) {
         if (state == null || state.length != 5) return null;
         if (state[0] < -1 || state[0] > MAX_CAMPAIGN_LEVEL || state[1] < 5 || state[1] > 10
-                || state[2] < state[1] - 2 || state[2] > state[1]
+                || state[2] < 3 || state[2] > state[1]
                 || state[3] < 0 || state[3] > maxMode((int) state[1])) return null;
+        if (state[2] < state[1] - 2 && (state[0] != 0
+                || !sparseSupported((int) state[1], (int) state[2], (int) state[3]))) return null;
         return new PlayRequest((int) state[0], (int) state[1], (int) state[2], (int) state[3], state[4]);
     }
 }
