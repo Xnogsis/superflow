@@ -82,23 +82,27 @@ final class Game {
     }
 
     /** Called only on gesture release, before feedback and finish(false). */
-    boolean completeForcedEndpoint() {
+    boolean completeAdjacentEndpoint() {
         if (active < 0 || before == null || !lastDragForward || connected(active) || before.equals(paths)) return false;
         List<Integer> path = paths.get(active);
         if (path.size() < 2) return false;
         int head = path.get(path.size() - 1), n = puzzle.size;
         int[] next = {head >= n ? head - n : -1, head % n > 0 ? head - 1 : -1,
                 head % n < n - 1 ? head + 1 : -1, head < n * (n - 1) ? head + n : -1};
-        int sole = -1;
+        int release = gesture.releaseCell(n);
+        // A release beside the matching endpoint finishes the connection,
+        // even if other neighboring cells are free. During the gesture the
+        // player may still drag past the dot or take a longer route.
         for (int cell : next) {
-            if (!dragPreviewAllowed(cell)) continue;
-            if (sole >= 0) return false; // Any other legal forward tile prevents auto-connect.
-            sole = cell;
+            if (cell < 0 || puzzle.terminal[cell] != active || !dragPreviewAllowed(cell)) continue;
+            // Hysteresis can retain the old head after the finger deliberately
+            // crosses into a different tile. Do not override that intention.
+            if (release != head && release != cell) return false;
+            extend(cell);
+            lastDragForward = false;
+            return connected(active);
         }
-        if (sole < 0 || puzzle.terminal[sole] != active) return false;
-        extend(sole); // dragPreviewAllowed already rules out own/foreign occupancy.
-        lastDragForward = false;
-        return connected(active);
+        return false;
     }
 
     private void dragStep(int cell, boolean horizontalFirst) {

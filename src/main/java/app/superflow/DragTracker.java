@@ -10,6 +10,8 @@ final class DragTracker {
 
     void reset() { row = col = -1; axis = motionAxis = 0; }
     boolean prefersHorizontal() { return axis != 2; }
+    // Use the actual projected tile rather than the hysteretic lane on release.
+    int releaseCell(int size) { return row < 0 ? -1 : (int) lastY * size + (int) lastX; }
     boolean turningToward(boolean horizontal) { return motionAxis == (horizontal ? 1 : 2); }
 
     static double project(double value, int size) {

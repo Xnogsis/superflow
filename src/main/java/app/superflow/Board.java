@@ -297,7 +297,7 @@ final class Board extends View {
                 trace(event.getHistoricalX(index,i), event.getHistoricalY(index,i));
             }
             trace(event.getX(index), event.getY(index));
-            if (action == MotionEvent.ACTION_UP) game.completeForcedEndpoint();
+            if (action == MotionEvent.ACTION_UP) game.completeAdjacentEndpoint();
             feedback(haptics.transition(before, DragHaptics.capture(game), event.getEventTime()));
             if (action == MotionEvent.ACTION_UP) {
                 game.finish(false);
