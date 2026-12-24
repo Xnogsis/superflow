@@ -4,6 +4,7 @@ import java.util.*;
 
 final class Game {
     final Puzzle puzzle;
+    final DragTracker gesture = new DragTracker();
     List<List<Integer>> paths = new ArrayList<>();
     final Deque<List<List<Integer>>> history = new ArrayDeque<>();
     private List<List<Integer>> before;
@@ -22,6 +23,7 @@ final class Game {
     }
 
     void begin(int cell) {
+        gesture.reset();
         lastDragForward = false;
         if (won()) return;
         active = puzzle.terminal[cell];
@@ -207,6 +209,7 @@ final class Game {
     }
 
     void finish(boolean cancel) {
+        gesture.reset();
         lastDragForward = false;
         if (before == null) return;
         active = -1;

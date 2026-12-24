@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.*;
 import android.view.*;
 import java.util.List;
+import java.util.ArrayList;
 
 final class Board extends View {
     private static final int[] COLORS = {
@@ -14,6 +15,13 @@ final class Board extends View {
     private final Game game;
     private final Runnable changed;
     private final Path line = new Path();
+    private final Path activeInkPath = new Path();
+    private final PathMeasure activeInkMeasure = new PathMeasure();
+    private final DragInk ink = new DragInk();
+    private final List<Integer> previousRoute = new ArrayList<>();
+    private final float[] inkPoint = new float[2];
+    private double lastInkX,lastInkY,lastTouchX,lastTouchY;
+    private boolean inkPointValid;
     private int focus = -1;
     private int[] preview;
     private final boolean markers;
@@ -22,6 +30,9 @@ final class Board extends View {
     private float pulse;
     private android.animation.ValueAnimator animation;
     private float unit, left, top, lastX, lastY;
+    private float roundedUnit=-1;
+    private PathEffect roundedCorners;
+    private int dragPointer=-1;
 
     Board(Context context, Game game, boolean markers, Runnable changed) {
         super(context);
@@ -57,7 +68,23 @@ final class Board extends View {
             canvas.drawRoundRect(cx - radius, cy - radius, cx + radius,
                     cy + radius, unit * .08f, unit * .08f, paint);
         }
+        // The active touch indicator follows the finger continuously, independently
+        // of the optional pipe glow. Keep it safely within the board.
+        if (game.dragColor() >= 0 && unit > 0) {
+            float touchRadius = unit * .36f;
+            float touchX = Math.max(left + touchRadius, Math.min(left + unit*puzzle.size - touchRadius, lastX));
+            float touchY = Math.max(top + touchRadius, Math.min(top + unit*puzzle.size - touchRadius, lastY));
+            paint.setColor(COLORS[game.dragColor()]);
+            paint.setAlpha(48);
+            canvas.drawCircle(touchX, touchY, touchRadius, paint);
+            paint.setAlpha(255);
+        }
         paint.setStyle(Paint.Style.STROKE);
+        if (unit > 0 && roundedUnit != unit) {
+            roundedUnit = unit;
+            roundedCorners = new CornerPathEffect(unit * .14f);
+        }
+        paint.setPathEffect(roundedCorners);
         DragVisual drag = unit > 0 ? DragVisual.at(game, (lastX - left) / unit, (lastY - top) / unit) : null;
         for (int i = 0; i < puzzle.pairs; i++) {
             List<Integer> path = game.paths.get(i);
@@ -68,16 +95,18 @@ final class Board extends View {
             int end = path.size() - (live && drag.shortenHead ? 1 : 0);
             for (int j = 1; j < end; j++) line.lineTo(x(path.get(j)), y(path.get(j)));
             if (live) line.lineTo(left + unit * drag.x, top + unit * drag.y);
+            Path stroke = i == game.dragColor() && unit > 0 ? smoothActiveInk(path) : line;
             paint.setColor(COLORS[i]);
             if (glow) {
                 paint.setAlpha(24);
                 paint.setStrokeWidth(unit * .54f);
-                canvas.drawPath(line, paint);
+                canvas.drawPath(stroke, paint);
             }
             paint.setAlpha(255);
             paint.setStrokeWidth(unit * .24f);
-            canvas.drawPath(line, paint);
+            canvas.drawPath(stroke, paint);
         }
+        paint.setPathEffect(null);
         if (preview != null) {
             paint.setColor(COLORS[focus]);
             paint.setStrokeWidth(unit * .12f);
@@ -98,6 +127,47 @@ final class Board extends View {
             canvas.drawCircle(x(cell), y(cell), unit * (.32f + .065f * scale), paint);
             if (markers) mark(canvas, cell, color);
         }
+    }
+
+    private void resetInk() {
+        ink.reset();
+        previousRoute.clear();
+        inkPointValid=false;
+    }
+
+    private Path smoothActiveInk(List<Integer> path) {
+        activeInkMeasure.setPath(line,false);
+        double desired=activeInkMeasure.getLength()/unit;
+        boolean prefix=previousRoute.size()<=path.size();
+        if(prefix)for(int i=0;i<previousRoute.size();i++)
+            if(!previousRoute.get(i).equals(path.get(i))){prefix=false;break;}
+        double tx=DragTracker.project((lastX-left)/unit,game.puzzle.size);
+        double ty=DragTracker.project((lastY-top)/unit,game.puzzle.size);
+        double fingerMotion=inkPointValid?Math.hypot(tx-lastTouchX,ty-lastTouchY):0;
+        // Only interpolate along a prefix of the *new valid path*. Backtracks
+        // and changed bends never leave an old or illegal segment on screen.
+        boolean sharedTip=inkPointValid && prefix && ink.length()<=desired
+                && activeInkMeasure.getPosTan((float)(ink.length()*unit),inkPoint,null)
+                && Math.hypot((inkPoint[0]-left)/unit-lastInkX,
+                        (inkPoint[1]-top)/unit-lastInkY)<.12;
+        boolean multiCell=path.size()-previousRoute.size()>1;
+        double shown=ink.update(desired,prefix,sharedTip,multiCell,fingerMotion,android.os.SystemClock.uptimeMillis());
+        previousRoute.clear();previousRoute.addAll(path);
+        if(activeInkMeasure.getPosTan((float)(shown*unit),inkPoint,null)) {
+            lastInkX=(inkPoint[0]-left)/unit;
+            lastInkY=(inkPoint[1]-top)/unit;
+            inkPointValid=true;
+        } else {
+            lastInkX=path.get(0)%game.puzzle.size+.5;
+            lastInkY=path.get(0)/game.puzzle.size+.5;
+            inkPointValid=true;
+        }
+        lastTouchX=tx;lastTouchY=ty;
+        if(!ink.animating())return line;
+        postInvalidateOnAnimation();
+        activeInkPath.rewind();
+        activeInkMeasure.getSegment(0,(float)(shown*unit),activeInkPath,true);
+        return activeInkPath;
     }
 
     private void mark(Canvas canvas, int cell, int color) {
@@ -205,19 +275,34 @@ final class Board extends View {
             if (cell < 0 || game.won()) return false;
             clearPreview();
             game.begin(cell);
+            resetInk();
+            dragPointer = game.dragColor() >= 0 ? event.getPointerId(0) : -1;
             pulse(game.puzzle.terminal[cell]);
         } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
             game.finish(true);
+            resetInk();
+            dragPointer = -1;
         } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+            if (dragPointer < 0) return true;
+            int index = event.findPointerIndex(dragPointer);
+            if (index < 0) {
+                game.finish(true);
+                resetInk();
+                dragPointer = -1;
+                postInvalidateOnAnimation();
+                return true;
+            }
             DragHaptics.State before = DragHaptics.capture(game);
             for (int i = 0; i < event.getHistorySize(); i++) {
-                trace(event.getHistoricalX(i), event.getHistoricalY(i));
+                trace(event.getHistoricalX(index,i), event.getHistoricalY(index,i));
             }
-            trace(event.getX(), event.getY());
+            trace(event.getX(index), event.getY(index));
             if (action == MotionEvent.ACTION_UP) game.completeForcedEndpoint();
             feedback(haptics.transition(before, DragHaptics.capture(game), event.getEventTime()));
             if (action == MotionEvent.ACTION_UP) {
                 game.finish(false);
+                resetInk();
+                dragPointer = -1;
                 performClick();
                 changed.run();
                 if (game.won() || (focus >= 0 && game.connected(focus))) pulse(focus);
