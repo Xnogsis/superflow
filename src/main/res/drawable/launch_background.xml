@@ -1,0 +1,5 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/superflow_ink" />
+    <item android:drawable="@drawable/brand_logo" android:gravity="center"
+        android:width="120dp" android:height="120dp" />
+</layer-list>

@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp" android:height="240dp" android:viewportWidth="240" android:viewportHeight="240">
+    <!-- 120-unit mark centered within Android 12 splash safe area. -->
+    <group android:translateX="60" android:translateY="60">
+        <group android:rotation="-12" android:pivotX="60" android:pivotY="60">
+            <path android:strokeColor="#4AE2BF" android:strokeWidth="10" android:strokeLineCap="round"
+                android:pathData="M78,28H39a16,16 0,0 0,0 32H81a16,16 0,0 1,0 32H42"/>
+            <path android:fillColor="#4AE2BF" android:pathData="M78,18a10,10 0,1 0,0 20a10,10 0,1 0,0 -20M42,82a10,10 0,1 0,0 20a10,10 0,1 0,0 -20"/>
+            <path android:fillColor="#FF646E" android:pathData="M23,67a9,9 0,1 0,0 18a9,9 0,1 0,0 -18"/>
+            <path android:fillColor="#FFCA45" android:pathData="M97,35a9,9 0,1 0,0 18a9,9 0,1 0,0 -18"/>
+        </group>
+    </group>
+</vector>

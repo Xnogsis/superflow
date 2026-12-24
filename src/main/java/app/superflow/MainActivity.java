@@ -1,6 +1,10 @@
 package app.superflow;
 
+import android.animation.ValueAnimator;
+import android.annotation.TargetApi;
 import android.app.*;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.content.*;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -19,6 +23,8 @@ public class MainActivity extends Activity {
     private static final int SURFACE = 0xff222831;
     private static final int WHITE = 0xfff0f3f8;
     private static final int MUTED = 0xffaeb8c8;
+    // splash_icon has a 120dp brand viewport centered on its 240dp canvas.
+    private static final float NATIVE_LOGO_FRACTION = .5f;
     private static final String[] MODES = {"Easy", "Medium", "Hard", "Expert", "Master"};
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Future<?> pending;
@@ -34,9 +40,19 @@ public class MainActivity extends Activity {
     private int level, difficulty, size, pairs;
     private long seed;
     private String key;
+    // Only the initial home screen participates. Normal navigation never replays it.
+    private boolean launchIntro;
+    private View introScreen;
+    private ImageView introLogo;
+    private Drawable introOverlay;
+    private ValueAnimator introMotion;
+    private final Runnable introFallback = this::finishIntro;
 
     @Override protected void onCreate(Bundle saved) {
+        setTheme(R.style.Theme_Superflow);
         super.onCreate(saved);
+        launchIntro = saved == null && ValueAnimator.areAnimatorsEnabled();
+        if (launchIntro && Build.VERSION.SDK_INT >= 31) watchNativeSplash();
         prefs = getSharedPreferences("superflow", MODE_PRIVATE);
         root = new FrameLayout(this);
         root.setBackgroundColor(INK);
@@ -63,6 +79,8 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        launchIntro = false;
+        finishIntro();
         activeRequest = null;
         worker.shutdownNow();
         super.onDestroy();
@@ -124,6 +142,8 @@ public class MainActivity extends Activity {
     }
 
     private void show(View screen) {
+        launchIntro = false;
+        finishIntro();
         root.removeAllViews();
         root.addView(screen);
         screen.setAlpha(0);
@@ -143,7 +163,7 @@ public class MainActivity extends Activity {
         LinearLayout brand = layout(false);
         home.addView(brand);
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.icon);
+        logo.setImageResource(R.drawable.brand_logo);
         brand.addView(logo, dp(64), dp(64));
         TextView name = label(brand, "Superflow", 34, WHITE);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -181,7 +201,120 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(home);
-        show(scroll);
+        if (launchIntro) showLaunchMenu(scroll, logo);
+        else show(scroll);
+    }
+
+    private void showLaunchMenu(View screen, ImageView logo) {
+        launchIntro = false;
+        introScreen = screen;
+        introLogo = logo;
+        root.removeAllViews();
+        root.addView(screen);
+        if (Build.VERSION.SDK_INT >= 31) {
+            // The opaque native splash covers Home. Leave Home visible until
+            // its exit callback, so a launch with no splash never waits.
+            root.postDelayed(introFallback, 1000);
+        } else {
+            screen.setAlpha(0f);
+            logo.setAlpha(0f);
+            root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    root.getViewTreeObserver().removeOnPreDrawListener(this);
+                    if (introScreen == screen && introLogo == logo) {
+                        if (!startIntro(root.getWidth() / 2f, root.getHeight() / 2f, dp(120))) {
+                            finishIntro();
+                        }
+                    }
+                    return true;
+                }
+            });
+        }
+    }
+
+    @TargetApi(31)
+    private void watchNativeSplash() {
+        getSplashScreen().setOnExitAnimationListener(splash -> {
+            if (introScreen == null || introLogo == null || isDestroyed()) {
+                splash.remove();
+                return;
+            }
+            View icon = splash.getIconView();
+            float x = root.getWidth() / 2f, y = root.getHeight() / 2f;
+            float size = dp(120);
+            if (icon != null && icon.getWidth() > 0 && icon.getHeight() > 0) {
+                int[] iconPosition = new int[2], rootPosition = new int[2];
+                icon.getLocationOnScreen(iconPosition);
+                root.getLocationOnScreen(rootPosition);
+                x = iconPosition[0] - rootPosition[0] + icon.getWidth() / 2f;
+                y = iconPosition[1] - rootPosition[1] + icon.getHeight() / 2f;
+                size = Math.min(icon.getWidth(), icon.getHeight()) * NATIVE_LOGO_FRACTION;
+            }
+            // Draw a single replacement logo at exactly the native splash position
+            // before releasing the system's window, keeping the background unchanged.
+            if (!startIntro(x, y, size)) finishIntro();
+            splash.remove();
+        });
+    }
+
+    private boolean startIntro(float startX, float startY, float startSize) {
+        if (introLogo == null || introScreen == null || introLogo.getWidth() <= 0
+                || introLogo.getHeight() <= 0 || root.getWidth() <= 0
+                || !ValueAnimator.areAnimatorsEnabled()) return false;
+
+        root.removeCallbacks(introFallback);
+        introScreen.setAlpha(0f);
+        introLogo.setAlpha(0f);
+        int[] logoPosition = new int[2], rootPosition = new int[2];
+        introLogo.getLocationOnScreen(logoPosition);
+        root.getLocationOnScreen(rootPosition);
+        float endX = logoPosition[0] - rootPosition[0] + introLogo.getWidth() / 2f;
+        float endY = logoPosition[1] - rootPosition[1] + introLogo.getHeight() / 2f;
+        float endSize = Math.min(introLogo.getWidth(), introLogo.getHeight());
+        Drawable drawable = getDrawable(R.drawable.brand_logo).mutate();
+        introOverlay = drawable;
+        setIntroBounds(drawable, startX, startY, startSize);
+        root.getOverlay().add(drawable);
+
+        ValueAnimator motion = ValueAnimator.ofFloat(0f, 1f);
+        introMotion = motion;
+        motion.setDuration(460);
+        motion.setInterpolator(new android.view.animation.PathInterpolator(.2f, 0f, .1f, 1f));
+        motion.addUpdateListener(frame -> {
+            if (introMotion != motion) return;
+            float progress = (float) frame.getAnimatedValue();
+            setIntroBounds(drawable, startX + (endX - startX) * progress,
+                    startY + (endY - startY) * progress, startSize + (endSize - startSize) * progress);
+            introScreen.setAlpha(Math.max(0f, Math.min(1f, (progress - .12f) / .76f)));
+            root.invalidate();
+        });
+        motion.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                if (introMotion == motion) finishIntro();
+            }
+        });
+        motion.start();
+        return true;
+    }
+
+    private void setIntroBounds(Drawable drawable, float x, float y, float size) {
+        float half = size / 2f;
+        drawable.setBounds(Math.round(x - half), Math.round(y - half),
+                Math.round(x + half), Math.round(y + half));
+    }
+
+    private void finishIntro() {
+        if (root == null) return;
+        root.removeCallbacks(introFallback);
+        ValueAnimator animation = introMotion;
+        introMotion = null;
+        if (animation != null) animation.cancel();
+        if (introOverlay != null) root.getOverlay().remove(introOverlay);
+        if (introLogo != null) introLogo.setAlpha(1f);
+        if (introScreen != null) introScreen.setAlpha(1f);
+        introOverlay = null;
+        introLogo = null;
+        introScreen = null;
     }
 
     private void styleMenu(Button item) {

@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Superflow" parent="Theme.Superflow.Base">
+        <item name="android:navigationBarDividerColor">@color/superflow_ink</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

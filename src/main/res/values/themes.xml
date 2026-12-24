@@ -1,0 +1,16 @@
+<resources>
+    <style name="Theme.Superflow.Base" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/superflow_ink</item>
+        <item name="android:colorBackground">@color/superflow_ink</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@color/superflow_ink</item>
+        <item name="android:navigationBarColor">@color/superflow_ink</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="Theme.Superflow" parent="Theme.Superflow.Base" />
+
+    <!-- Android 8–11 uses the starting window's background. -->
+    <style name="Theme.Superflow.Launch" parent="Theme.Superflow">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+</resources>

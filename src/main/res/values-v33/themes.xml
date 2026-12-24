@@ -1,0 +1,9 @@
+<resources>
+    <!-- Prefer the brand mark when a system starting window is shown on Android 13+. -->
+    <style name="Theme.Superflow.Launch" parent="Theme.Superflow">
+        <item name="android:windowSplashScreenBackground">@color/superflow_ink</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/superflow_ink</item>
+        <item name="android:windowSplashScreenBehavior">icon_preferred</item>
+    </style>
+</resources>
