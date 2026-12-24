@@ -17,6 +17,7 @@ final class Board extends View {
     private int focus = -1;
     private int[] preview;
     private final boolean markers;
+    private final boolean glow;
     private final DragHaptics haptics;
     private float pulse;
     private android.animation.ValueAnimator animation;
@@ -27,6 +28,7 @@ final class Board extends View {
         this.game = game;
         this.changed = changed;
         this.markers = markers;
+        glow = context.getSharedPreferences("superflow", Context.MODE_PRIVATE).getBoolean("glow", true);
         haptics = new DragHaptics(context.getSharedPreferences("superflow", Context.MODE_PRIVATE)
                 .getInt("haptics", 0));
         paint.setStrokeCap(Paint.Cap.ROUND);
@@ -67,9 +69,11 @@ final class Board extends View {
             for (int j = 1; j < end; j++) line.lineTo(x(path.get(j)), y(path.get(j)));
             if (live) line.lineTo(left + unit * drag.x, top + unit * drag.y);
             paint.setColor(COLORS[i]);
-            paint.setAlpha(24);
-            paint.setStrokeWidth(unit * .54f);
-            canvas.drawPath(line, paint);
+            if (glow) {
+                paint.setAlpha(24);
+                paint.setStrokeWidth(unit * .54f);
+                canvas.drawPath(line, paint);
+            }
             paint.setAlpha(255);
             paint.setStrokeWidth(unit * .24f);
             canvas.drawPath(line, paint);
@@ -210,6 +214,7 @@ final class Board extends View {
                 trace(event.getHistoricalX(i), event.getHistoricalY(i));
             }
             trace(event.getX(), event.getY());
+            if (action == MotionEvent.ACTION_UP) game.completeForcedEndpoint();
             feedback(haptics.transition(before, DragHaptics.capture(game), event.getEventTime()));
             if (action == MotionEvent.ACTION_UP) {
                 game.finish(false);

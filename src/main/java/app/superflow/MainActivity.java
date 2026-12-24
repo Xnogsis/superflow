@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     private boolean launchIntro;
     private View introScreen;
     private ImageView introLogo;
-    private ImageButton launchGear;
+    private ImageView launchGear;
     private Drawable introOverlay;
     private ValueAnimator introMotion;
     private final Runnable introFallback = this::finishIntro;
@@ -154,6 +154,20 @@ public class MainActivity extends Activity {
         screen.animate().translationY(0).alpha(1).setDuration(160).start();
     }
 
+    // Home and Settings share a fixed header; only their content fades.
+    private void showFixedHeader(LinearLayout screen) {
+        launchIntro = false;
+        finishIntro();
+        root.removeAllViews();
+        root.addView(screen);
+        if (!ValueAnimator.areAnimatorsEnabled()) return;
+        for (int i = 1; i < screen.getChildCount(); i++) {
+            View body = screen.getChildAt(i);
+            body.setAlpha(0f);
+            body.animate().alpha(1f).setDuration(160).start();
+        }
+    }
+
     private void menu() {
         if (pending != null) pending.cancel(true);
         pending = null;
@@ -201,18 +215,8 @@ public class MainActivity extends Activity {
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
         FrameLayout actions = new FrameLayout(this);
-        ImageButton gear = new ImageButton(this);
-        gear.setImageResource(R.drawable.settings);
-        gear.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        gear.setPadding(dp(10), dp(10), dp(10), dp(10));
-        gear.setBackground(control(0xff1b2028, 12));
-        gear.setContentDescription("Settings");
-        gear.setTooltipText("Settings");
-        gear.setOnClickListener(view -> settings());
-        FrameLayout.LayoutParams gearParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END);
-        gearParams.setMargins(0, dp(4), dp(6), dp(4));
-        actions.addView(gear, gearParams);
-        screen.addView(actions, -1, -2);
+        ImageView gear = addSettingsGear(actions, true);
+        screen.addView(actions, -1, dp(56));
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         TextView version = new TextView(this);
         version.setTextSize(11);
@@ -233,7 +237,7 @@ public class MainActivity extends Activity {
             launchGear = gear;
             showLaunchMenu(screen, logo);
         } else {
-            show(screen);
+            showFixedHeader(screen);
             animateSettingsGear(gear, 0);
         }
     }
@@ -358,6 +362,35 @@ public class MainActivity extends Activity {
         introScreen = null;
     }
 
+    // Same dimensions and margins on both screens. Only the glyph rotates;
+    // the accessible 48dp touch target never scales or moves.
+    private ImageView addSettingsGear(FrameLayout header, boolean clickable) {
+        FrameLayout target = new FrameLayout(this);
+        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(dp(48), dp(48),
+                Gravity.TOP | Gravity.END);
+        position.setMargins(dp(6), dp(4), dp(6), dp(4));
+        header.addView(target, position);
+        ImageView glyph = new ImageView(this);
+        glyph.setImageResource(R.drawable.settings);
+        glyph.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        target.addView(glyph, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+        if (clickable) {
+            target.setContentDescription("Settings");
+            target.setTooltipText("Settings");
+            target.setFocusable(true);
+            target.setOnClickListener(view -> settings());
+            target.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View host,
+                        android.view.accessibility.AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(Button.class.getName());
+                }
+            });
+        } else target.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return glyph;
+    }
+
     private void animateSettingsGear(View gear, long delay) {
         if (!ValueAnimator.areAnimatorsEnabled()) return;
         gear.setRotation(-70f);
@@ -389,9 +422,15 @@ public class MainActivity extends Activity {
                 "endless");
         settingSwitch(content, "Endpoint symbols", "Show a distinct symbol on each color's endpoints.",
                 "marks");
+        settingSwitch(content, "Pipe glow", "Show a soft colored halo behind each pipe.",
+                "glow", true);
     }
 
     private void settingSwitch(LinearLayout content, String title, String subtitle, String key) {
+        settingSwitch(content, title, subtitle, key, false);
+    }
+
+    private void settingSwitch(LinearLayout content, String title, String subtitle, String key, boolean fallback) {
         Switch toggle = new Switch(this);
         toggle.setText(title);
         toggle.setTextSize(16);
@@ -401,7 +440,7 @@ public class MainActivity extends Activity {
         int[][] states = {new int[]{android.R.attr.state_checked}, new int[]{}};
         toggle.setThumbTintList(new android.content.res.ColorStateList(states, new int[]{MINT, MUTED}));
         toggle.setTrackTintList(new android.content.res.ColorStateList(states, new int[]{0xff247e70, SURFACE}));
-        toggle.setChecked(prefs.getBoolean(key, false));
+        toggle.setChecked(prefs.getBoolean(key, fallback));
         content.addView(toggle, -1, -2);
         TextView description = label(content, subtitle, 14, MUTED);
         description.setGravity(Gravity.START);
@@ -661,7 +700,6 @@ public class MainActivity extends Activity {
         LinearLayout screen = layout(true);
         screen.setGravity(Gravity.TOP);
         LinearLayout heading = layout(false);
-        screen.addView(heading);
         tool(heading, R.drawable.back, "Main menu", this::menu);
         TextView name = new TextView(this);
         name.setText(title);
@@ -671,20 +709,22 @@ public class MainActivity extends Activity {
         heading.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         ImageView pageGear = null;
         if (settingsPage) {
-            pageGear = new ImageView(this);
-            pageGear.setImageResource(R.drawable.settings);
-            pageGear.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            pageGear.setPadding(dp(10), dp(10), dp(10), dp(10));
-            pageGear.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            heading.addView(pageGear, dp(48), dp(48));
-        }
+            FrameLayout header = new FrameLayout(this);
+            FrameLayout.LayoutParams titleSpace = new FrameLayout.LayoutParams(-1, -1);
+            titleSpace.setMarginEnd(dp(54));
+            header.addView(heading, titleSpace);
+            pageGear = addSettingsGear(header, false);
+            screen.addView(header, -1, dp(56));
+        } else screen.addView(heading);
         LinearLayout content = layout(true);
         content.setPadding(dp(12), dp(12), dp(12), dp(12));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        show(screen);
-        if (pageGear != null) animateSettingsGear(pageGear, 0);
+        if (pageGear != null) {
+            showFixedHeader(screen);
+            animateSettingsGear(pageGear, 0);
+        } else show(screen);
         return content;
     }
 

@@ -8,6 +8,7 @@ final class Game {
     final Deque<List<List<Integer>>> history = new ArrayDeque<>();
     private List<List<Integer>> before;
     private int active = -1;
+    private boolean lastDragForward;
     int moves;
 
     Game(Puzzle puzzle) {
@@ -21,6 +22,7 @@ final class Game {
     }
 
     void begin(int cell) {
+        lastDragForward = false;
         if (won()) return;
         active = puzzle.terminal[cell];
         if (active < 0) {
@@ -64,6 +66,40 @@ final class Game {
     private static final int DRAG_MAX_STEPS = 6;
 
     void dragTo(int cell, boolean horizontalFirst) {
+        if (active < 0 || cell < 0 || cell >= puzzle.terminal.length) return;
+        List<Integer> path = paths.get(active);
+        if (path.isEmpty()) return;
+        int oldHead = path.get(path.size() - 1), oldSize = path.size();
+        boolean alreadyOnPath = path.contains(cell);
+        dragStep(cell, horizontalFirst);
+        int newHead = path.get(path.size() - 1);
+        // Keep the last meaningful motion, not the last raw sample: UP often
+        // repeats the current head. An explicit backtrack never re-completes.
+        if (oldHead != newHead || oldSize != path.size())
+            lastDragForward = !alreadyOnPath && newHead == cell;
+    }
+
+    /** Called only on gesture release, before feedback and finish(false). */
+    boolean completeForcedEndpoint() {
+        if (active < 0 || before == null || !lastDragForward || connected(active) || before.equals(paths)) return false;
+        List<Integer> path = paths.get(active);
+        if (path.size() < 2) return false;
+        int head = path.get(path.size() - 1), n = puzzle.size;
+        int[] next = {head >= n ? head - n : -1, head % n > 0 ? head - 1 : -1,
+                head % n < n - 1 ? head + 1 : -1, head < n * (n - 1) ? head + n : -1};
+        int sole = -1;
+        for (int cell : next) {
+            if (!dragPreviewAllowed(cell)) continue;
+            if (sole >= 0) return false; // Any other legal forward tile prevents auto-connect.
+            sole = cell;
+        }
+        if (sole < 0 || puzzle.terminal[sole] != active) return false;
+        extend(sole); // dragPreviewAllowed already rules out own/foreign occupancy.
+        lastDragForward = false;
+        return connected(active);
+    }
+
+    private void dragStep(int cell, boolean horizontalFirst) {
         if (active < 0 || cell < 0 || cell >= puzzle.terminal.length) return;
         List<Integer> path = paths.get(active);
         int head = path.get(path.size() - 1);
@@ -171,6 +207,7 @@ final class Game {
     }
 
     void finish(boolean cancel) {
+        lastDragForward = false;
         if (before == null) return;
         active = -1;
         for (List<Integer> path : paths) if (path.size() == 1) path.clear();
