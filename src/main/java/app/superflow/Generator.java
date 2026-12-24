@@ -26,9 +26,147 @@ final class Generator {
         {{25, 36, 51, 138, 159}, {10, 13, 20, 31, 43}, {34, 115, 135, 137, 152}}, // 10 x 10, 10 pairs
     };
 
+    // Certified advanced reserve: {base seed (four mixing rounds), mutation seed}.
+    // -1 means the unchanged base; each pool entry passes its exact tier gate.
+    // Pools have distinct endpoint geometries modulo rotations, mirrors and color labels.
+    private static final int[][][][] ADVANCED_RESERVE = {
+        {{{1932, 33}, {1039, 37}, {1932, 44}, {1039, 69}, {1932, 19}, {771, -1}, {1158, 23}, {1039, 68}}, {{768, 44}, {1158, 82}, {1039, 52}, {1158, 19}, {1158, 54}, {1158, 29}, {768, 4}, {1158, 21}}}, // 8x8, 6 pairs
+        {{{1273, 68}, {1522, -1}, {538, 55}, {885, -1}, {393, 38}, {538, -1}, {538, 58}, {292, 1}}, {{134, 5}, {134, 81}, {1522, 30}, {1273, 35}, {134, 29}, {134, 36}, {134, -1}, {1273, 51}}}, // 8x8, 7 pairs
+        {{{1087, 78}, {1087, 116}, {1224, 66}, {1087, 76}, {1224, 101}, {1224, 114}, {1087, 110}, {1087, 4}}, {{1087, 24}, {1087, 75}, {1087, 56}, {1087, 33}, {1087, 113}, {1224, 18}, {1087, 47}, {1087, -1}}}, // 8x8, 8 pairs
+        {{{1839, 57}, {1669, 73}, {1839, 5}, {1274, -1}, {1436, -1}, {1669, 60}, {308, 33}, {1795, 74}}, {{1752, 23}, {1795, 16}, {1839, 2}, {1752, 43}, {1752, 54}, {1839, 6}, {1752, 67}, {1752, 84}}}, // 9x9, 7 pairs
+        {{{1335, 2}, {1770, -1}, {821, 71}, {1661, 49}, {940, 47}, {821, 84}, {940, 13}, {745, 34}}, {{940, -1}, {940, 42}, {940, 25}, {940, 1}, {940, 82}, {940, 26}, {821, 43}, {1661, 0}}}, // 9x9, 8 pairs
+        {{{493, 77}, {1604, 21}, {493, 79}, {493, 85}, {1637, 7}, {1637, 5}, {1578, 49}, {493, 10}}, {{1637, -1}, {1637, 66}, {773, 52}, {1637, 26}, {1637, 69}, {493, 44}, {1637, 84}, {773, 23}}}, // 9x9, 9 pairs
+        {{{68, 84}, {68, 54}, {68, 25}, {68, 36}, {1902, 41}, {1902, 48}, {68, 33}, {1462, 67}}, {{68, 0}, {68, 5}, {68, -1}, {68, 13}, {68, 17}, {68, 31}, {68, 40}, {68, 58}}}, // 10x10, 8 pairs
+        {{{303, 11}, {510, 63}, {1739, -1}, {1739, 4}, {1739, 18}, {1739, 19}, {1531, 56}, {510, 13}}, {{485, 23}, {485, 14}, {485, 76}, {1739, 30}, {485, 47}, {485, 8}, {303, -1}, {303, 58}}}, // 10x10, 9 pairs
+        {{{1558, 34}, {339, 82}, {1559, 3}, {1010, 35}, {1559, 87}, {1558, 74}, {1574, -1}, {1574, 6}}, {{1558, 17}, {731, 1}, {1558, 61}, {1558, 40}, {731, -1}, {731, 38}, {731, 42}, {1010, 42}}}, // 10x10, 10 pairs
+    };
+
+    private static int advancedIndex(int size, int pairs) {
+        return (size - 8) * 3 + pairs - size + 2;
+    }
+
+    // Calibrated per size/pair configuration on 2,000 initial candidates each,
+    // plus reserve mutations. Expert sits above measured ordinary Hard medians;
+    // Master is a distinct raw-search range, with stronger human deduction gates.
+    static int expertThreshold(int size, int pairs) {
+        return new int[]{170, 120, 90, 500, 420, 280, 900, 850, 850}[advancedIndex(size, pairs)];
+    }
+
+    static int masterThreshold(int size, int pairs) {
+        return new int[]{320, 220, 135, 900, 700, 420, 1400, 1500, 1500}[advancedIndex(size, pairs)];
+    }
+
+    // Pure tier classifier for measured endpoints. A raw search cost alone never qualifies.
+    static int advancedGrade(int size, int pairs, int wrongTurns, HumanDifficulty human) {
+        int area = size * size;
+        if (wrongTurns >= masterThreshold(size, pairs)) {
+            int minimum = size == 10 && pairs == 10 ? 85 : 75;
+            return human.probeCells * 100 >= area * minimum && human.probePairs * 100 >= pairs * minimum ? 4 : -1;
+        }
+        int minimum = size == 10 ? 70 : 65;
+        return wrongTurns >= expertThreshold(size, pairs) && human.probeCells * 100 >= area * minimum
+                && human.probePairs * 100 >= pairs * minimum ? 3 : -1;
+    }
+
+    private int advancedGrade() {
+        if (!solver.unique(terminal)) return -1;
+        int wrong = solver.difficulty();
+        if (solver.solutions != 1 || solver.visits > 30000 || wrong < expertThreshold(size, pairs)) return -1;
+        return advancedGrade(size, pairs, wrong, HumanDifficulty.assess(size, terminal));
+    }
+
+    static int advancedReserveCount(int size, int pairs, int mode) {
+        return ADVANCED_RESERVE[(size - 8) * 3 + pairs - size + 2][mode - 3].length;
+    }
+
+    // Package-visible for checking every certified fallback, not just sampled user seeds.
+    static Generator advancedReserve(int size, int pairs, int mode, int index) {
+        if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+        int[] entry = ADVANCED_RESERVE[(size - 8) * 3 + pairs - size + 2][mode - 3][index];
+        Generator reserve = new Generator(size, pairs, entry[0]);
+        for (int i = 0; i < 4; i++) reserve.mix();
+        if (!reserve.partition()) throw new IllegalStateException("Invalid advanced base");
+        if (entry[1] >= 0) reserve = mutateAdvanced(reserve, entry[1]);
+        if (!reserve.partition() || reserve.advancedGrade() != mode)
+            throw new IllegalStateException("Invalid advanced reserve");
+        return reserve;
+    }
+
+    private static Generator advanced(int size, int pairs, int mode, long seed) {
+        // Mix all seed bits before choosing a reserve: adjacent campaign seeds
+        // otherwise select highly correlated first choices in java.util.Random.
+        long mixed = seed;
+        mixed = (mixed ^ (mixed >>> 30)) * 0xbf58476d1ce4e5b9L;
+        mixed = (mixed ^ (mixed >>> 27)) * 0x94d049bb133111ebL;
+        Random choice = new Random(mixed ^ (mixed >>> 31));
+        Generator reserve = advancedReserve(size, pairs, mode, choice.nextInt(advancedReserveCount(size, pairs, mode)));
+        // Try seed-dependent new geometries and transformed layouts. Do not relax the
+        // requested tier if none qualifies within the fixed work/attempt budget.
+        int work = reserve.solver.work;
+        for (int attempt = 0; attempt < 12 && work < 100000; attempt++) {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+            Generator candidate = mutateAdvanced(reserve, choice.nextLong());
+            if (!candidate.partition() || sameEndpoints(candidate.terminal, reserve.terminal)) continue;
+            int grade = candidate.advancedGrade();
+            work += candidate.solver.work;
+            if (grade == mode) return candidate;
+        }
+        // Rotate or mirror and re-color the certified board using the seed, but only
+        // if the bounded uniqueness/search checks still classify that exact layout.
+        // (Human deductions are invariant under symmetry, raw search order isn't.)
+        if (work < 100000) {
+            Generator transformed = transformAdvanced(reserve, choice.nextLong());
+            if (transformed.partition() && transformed.advancedGrade() == mode) return transformed;
+        }
+        return reserve;
+    }
+
+    private static Generator mutateAdvanced(Generator base, long seed) {
+        Generator variant = new Generator(base.size, base.pairs, seed);
+        variant.paths.clear();
+        for (List<Integer> path : base.paths) variant.paths.add(new ArrayList<>(path));
+        int steps = 3 + variant.random.nextInt(20);
+        for (int i = 0; i < steps; i++) variant.mutate();
+        return variant;
+    }
+
+    private static boolean sameEndpoints(int[] a, int[] b) {
+        // Ignore a mere color-label permutation in the candidate mutation.
+        for (int cell = 0; cell < a.length; cell++) {
+            if ((a[cell] < 0) != (b[cell] < 0)) return false;
+            if (a[cell] >= 0) {
+                for (int other = cell + 1; other < a.length; other++) {
+                    if ((a[other] == a[cell]) != (b[other] == b[cell])) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static Generator transformAdvanced(Generator base, long seed) {
+        Generator transformed = new Generator(base.size, base.pairs, seed);
+        int symmetry = transformed.random.nextInt(8), n = base.size;
+        transformed.paths.clear();
+        for (List<Integer> path : base.paths) {
+            List<Integer> route = new ArrayList<>();
+            for (int cell : path) {
+                int row = cell / n, col = cell % n;
+                if ((symmetry & 4) != 0) col = n - 1 - col;
+                for (int i = 0; i < (symmetry & 3); i++) {
+                    int old = row; row = col; col = n - 1 - old;
+                }
+                route.add(row * n + col);
+            }
+            transformed.paths.add(route);
+        }
+        Collections.shuffle(transformed.paths, transformed.random);
+        return transformed;
+    }
+
     static Generator generate(int size, int pairs, int mode, long seed) {
-        if (size < 5 || size > 10 || pairs < size - 2 || pairs > size || mode < 0 || mode > 2)
+        if (size < 5 || size > 10 || pairs < size - 2 || pairs > size || mode < 0 || mode > 4 || (mode > 2 && size < 8))
             throw new IllegalArgumentException();
+        if (mode > 2) return advanced(size, pairs, mode, seed);
         Generator generator = new Generator(size, pairs, seed);
         for (int i = 0; i < 500 && generator.solver.work < 120000; i++) {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();

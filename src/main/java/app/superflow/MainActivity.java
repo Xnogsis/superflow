@@ -19,7 +19,7 @@ public class MainActivity extends Activity {
     private static final int SURFACE = 0xff222831;
     private static final int WHITE = 0xfff0f3f8;
     private static final int MUTED = 0xffaeb8c8;
-    private static final String[] MODES = {"Easy", "Medium", "Hard"};
+    private static final String[] MODES = {"Easy", "Medium", "Hard", "Expert", "Master"};
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Future<?> pending;
     private PlayRequest activeRequest;
@@ -47,9 +47,9 @@ public class MainActivity extends Activity {
         });
         setContentView(root);
         level = prefs.getInt("level", 1);
-        size = prefs.getInt("size", 5);
+        size = Math.max(5, Math.min(10, prefs.getInt("size", 5)));
         pairs = Math.min(size, Math.max(size - 2, prefs.getInt("pairs", 5)));
-        difficulty = prefs.getInt("mode", 0);
+        difficulty = PlayRequest.coerceMode(size, prefs.getInt("mode", 0));
         seed = prefs.getLong("seed", 1);
         prefs.edit().putInt("campaign", CampaignProgress.highestVisited(prefs.getAll())).apply();
         PlayRequest request = saved == null ? null : PlayRequest.fromState(saved.getLongArray("puzzleRequest"));
@@ -151,7 +151,11 @@ public class MainActivity extends Activity {
         LinearLayout primary = layout(false);
         home.addView(primary);
         int selected = CampaignProgress.nextLevel(prefs.getAll());
-        button(primary, "Play level " + selected, true, () -> campaign(selected));
+        String playLabel = "Play level " + selected;
+        if (selected > PlayRequest.BASE_CAMPAIGN_LEVELS) {
+            playLabel += " · " + MODES[PlayRequest.campaign(selected).mode];
+        }
+        button(primary, playLabel, true, () -> campaign(selected));
         LinearLayout modes = layout(false);
         home.addView(modes);
         styleMenu(button(modes, "Levels", false, this::levels));
@@ -164,9 +168,7 @@ public class MainActivity extends Activity {
         if (prefs.contains("custom-seed") || level == 0) {
             LinearLayout existing = layout(false);
             home.addView(existing);
-            styleMenu(button(existing, "Continue custom", false, () -> play(0, prefs.getInt("custom-size", size),
-                    prefs.getInt("custom-pairs", pairs), prefs.getInt("custom-mode", difficulty),
-                    prefs.getLong("custom-seed", seed))));
+            styleMenu(button(existing, "Continue custom", false, () -> play(savedCustom())));
         }
         Switch marks = new Switch(this);
         marks.setText("Endpoint symbols");
@@ -185,10 +187,6 @@ public class MainActivity extends Activity {
     private void styleMenu(Button item) {
         item.setBackground(control(0xff1b2028, 12));
         item.setStateListAnimator(null);
-    }
-
-    private void play(int number, int width, int colors, int mode, long code) {
-        play(new PlayRequest(number, width, colors, mode, code));
     }
 
     private void play(PlayRequest request) {
@@ -292,8 +290,8 @@ public class MainActivity extends Activity {
             hint.setTooltipText("Reveal route");
         });
         next = tool(tools, R.drawable.next, "Next puzzle", () -> {
-            if (level > 0 && level < 60) campaign(level + 1);
-            else if (level == 0) play(0, size, pairs, difficulty, randomSeed());
+            if (level > 0 && level < PlayRequest.MAX_CAMPAIGN_LEVEL) campaign(level + 1);
+            else if (level == 0) play(PlayRequest.custom(size, pairs, difficulty, randomSeed()));
             else menu();
         });
         next.setBackground(control(SURFACE, 12));
@@ -420,6 +418,22 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        for (int mode = PlayRequest.EXPERT; mode <= PlayRequest.MASTER; mode++) {
+            label(list, MODES[mode] + " challenges", 20, WHITE);
+            for (int boardSize = PlayRequest.ADVANCED_MIN_SIZE; boardSize <= 10; boardSize++) {
+                label(list, boardSize + " × " + boardSize + " · pairs", 16, MUTED);
+                LinearLayout line = layout(false);
+                list.addView(line);
+                for (int colors = boardSize - 2; colors <= boardSize; colors++) {
+                    int number = PlayRequest.advancedLevel(boardSize, colors, mode);
+                    boolean solved = prefs.getBoolean("solved" + number, false);
+                    Button challenge = button(line, number + " · " + colors + "p" + (solved ? " ✓" : ""),
+                            number == current, () -> campaign(number));
+                    challenge.setContentDescription("Level " + number + ", " + MODES[mode] + ", " + colors + " pairs"
+                            + (solved ? ", solved" : ""));
+                }
+            }
+        }
     }
 
     private long randomSeed() {
@@ -439,11 +453,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    private PlayRequest savedCustom() {
+        return PlayRequest.custom(prefs.getInt("custom-size", size), prefs.getInt("custom-pairs", pairs),
+                prefs.getInt("custom-mode", difficulty), prefs.getLong("custom-seed", seed));
+    }
+
     private void custom() {
         LinearLayout form = page("Create puzzle");
-        int initialSize = prefs.getInt("custom-size", size);
-        int initialPairs = prefs.getInt("custom-pairs", pairs);
-        int[] selection = {initialSize, initialPairs - initialSize + 2, prefs.getInt("custom-mode", difficulty)};
+        PlayRequest saved = savedCustom();
+        int initialSize = saved.width;
+        int[] selection = {initialSize, saved.colors - initialSize + 2, saved.mode};
         TextView dimensions = label(form, initialSize + " × " + initialSize, 17, WHITE);
         SeekBar size = new SeekBar(this);
         size.setMin(5);
@@ -455,19 +474,22 @@ public class MainActivity extends Activity {
         LinearLayout pairs = layout(false);
         form.addView(pairs);
         setPairChoices(pairs, selection);
+        label(form, "Difficulty", 14, MUTED);
+        LinearLayout difficulty = layout(true);
+        form.addView(difficulty, -1, -2);
+        setDifficultyChoices(difficulty, selection);
         size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onStartTrackingTouch(SeekBar bar) {}
             public void onStopTrackingTouch(SeekBar bar) {}
             public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                boolean changedModes = PlayRequest.maxMode(selection[0]) != PlayRequest.maxMode(value);
                 selection[0] = value;
+                selection[2] = PlayRequest.coerceMode(value, selection[2]);
                 dimensions.setText(value + " × " + value);
                 setPairChoices(pairs, selection);
+                if (changedModes) setDifficultyChoices(difficulty, selection);
             }
         });
-        label(form, "Difficulty", 14, MUTED);
-        LinearLayout difficulty = layout(false);
-        form.addView(difficulty);
-        choices(difficulty, MODES, selection[2], choice -> selection[2] = choice);
         EditText code = new EditText(this);
         code.setSingleLine(true);
         code.setHint("Seed (optional)");
@@ -488,9 +510,29 @@ public class MainActivity extends Activity {
             String input = code.getText().toString();
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(code.getWindowToken(), 0);
-            play(0, selection[0], selection[0] - 2 + selection[1], selection[2],
-                    input.isEmpty() ? randomSeed() : Long.parseLong(input));
+            play(PlayRequest.custom(selection[0], selection[0] - 2 + selection[1], selection[2],
+                    input.isEmpty() ? randomSeed() : Long.parseLong(input)));
         });
+    }
+
+    private void setDifficultyChoices(LinearLayout container, int[] selection) {
+        container.removeAllViews();
+        int max = PlayRequest.maxMode(selection[0]);
+        Button[] buttons = new Button[max + 1];
+        LinearLayout row = layout(false);
+        container.addView(row, -1, -2);
+        for (int mode = 0; mode <= max; mode++) {
+            if (mode == PlayRequest.EXPERT) {
+                row = layout(false);
+                container.addView(row, -1, -2);
+            }
+            int choice = mode;
+            buttons[mode] = button(row, MODES[mode], mode == selection[2], () -> {
+                selection[2] = choice;
+                for (int i = 0; i < buttons.length; i++) style(buttons[i], i == choice);
+            });
+        }
+        if (max == PlayRequest.HARD) label(container, "More difficulties at 8 × 8 or larger", 13, MUTED);
     }
 
     private void setPairChoices(LinearLayout row, int[] selection) {

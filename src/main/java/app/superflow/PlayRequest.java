@@ -4,6 +4,12 @@ import java.time.LocalDate;
 
 /** The exact puzzle requested by the player, independent of the last opened puzzle. */
 final class PlayRequest {
+    static final int BASE_CAMPAIGN_LEVELS = 60;
+    static final int ADVANCED_MIN_SIZE = 8;
+    static final int HARD = 2, EXPERT = 3, MASTER = 4;
+    static final int ADVANCED_LEVELS_PER_MODE = 9;
+    static final int MAX_CAMPAIGN_LEVEL = BASE_CAMPAIGN_LEVELS + 2 * ADVANCED_LEVELS_PER_MODE;
+
     final int number, width, colors, mode;
     final long seed;
 
@@ -16,9 +22,38 @@ final class PlayRequest {
     }
 
     static PlayRequest campaign(int number) {
-        int size = 5 + (number - 1) / 10;
-        int mode = (number - 1) % 10 / 4;
-        return new PlayRequest(number, size, size - mode, mode, number);
+        if (number < 1 || number > MAX_CAMPAIGN_LEVEL) throw new IllegalArgumentException("Invalid level");
+        if (number <= BASE_CAMPAIGN_LEVELS) {
+            int size = 5 + (number - 1) / 10;
+            int mode = (number - 1) % 10 / 4;
+            return new PlayRequest(number, size, size - mode, mode, number);
+        }
+        int offset = number - BASE_CAMPAIGN_LEVELS - 1;
+        int mode = EXPERT + offset / ADVANCED_LEVELS_PER_MODE;
+        int withinMode = offset % ADVANCED_LEVELS_PER_MODE;
+        int size = ADVANCED_MIN_SIZE + withinMode / 3;
+        return new PlayRequest(number, size, size - 2 + withinMode % 3, mode, number);
+    }
+
+    static int advancedLevel(int size, int pairs, int mode) {
+        if (size < ADVANCED_MIN_SIZE || size > 10 || pairs < size - 2 || pairs > size
+                || mode < EXPERT || mode > MASTER) throw new IllegalArgumentException("Invalid advanced level");
+        return BASE_CAMPAIGN_LEVELS + 1 + (mode - EXPERT) * ADVANCED_LEVELS_PER_MODE
+                + (size - ADVANCED_MIN_SIZE) * 3 + pairs - size + 2;
+    }
+
+    static int maxMode(int size) {
+        return size >= ADVANCED_MIN_SIZE ? MASTER : HARD;
+    }
+
+    static int coerceMode(int size, int mode) {
+        return Math.max(0, Math.min(maxMode(size), mode));
+    }
+
+    static PlayRequest custom(int width, int colors, int mode, long seed) {
+        int size = Math.max(5, Math.min(10, width));
+        return new PlayRequest(0, size, Math.max(size - 2, Math.min(size, colors)),
+                coerceMode(size, mode), seed);
     }
 
     static PlayRequest daily(LocalDate date) {
@@ -35,9 +70,9 @@ final class PlayRequest {
 
     static PlayRequest fromState(long[] state) {
         if (state == null || state.length != 5) return null;
-        if (state[0] < -1 || state[0] > 60 || state[1] < 5 || state[1] > 10
+        if (state[0] < -1 || state[0] > MAX_CAMPAIGN_LEVEL || state[1] < 5 || state[1] > 10
                 || state[2] < state[1] - 2 || state[2] > state[1]
-                || state[3] < 0 || state[3] > 2) return null;
+                || state[3] < 0 || state[3] > maxMode((int) state[1])) return null;
         return new PlayRequest((int) state[0], (int) state[1], (int) state[2], (int) state[3], state[4]);
     }
 }

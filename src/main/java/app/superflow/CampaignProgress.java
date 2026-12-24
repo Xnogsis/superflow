@@ -10,10 +10,10 @@ final class CampaignProgress {
             Object value = values.get(key);
             if (value instanceof Integer) {
                 int level = (Integer) value;
-                if (level >= 1 && level <= 60) highest = Math.max(highest, level);
+                if (level >= 1 && level <= PlayRequest.MAX_CAMPAIGN_LEVEL) highest = Math.max(highest, level);
             }
         }
-        for (int level = 1; level <= 60; level++) {
+        for (int level = 1; level <= PlayRequest.MAX_CAMPAIGN_LEVEL; level++) {
             String slot = PlayRequest.campaign(level).key();
             if (Boolean.TRUE.equals(values.get("solved" + level)) || values.containsKey(slot)
                     || values.containsKey(slot + "/layout")) highest = Math.max(highest, level);
@@ -23,7 +23,7 @@ final class CampaignProgress {
 
     static int nextLevel(Map<String, ?> values) {
         int highest = highestVisited(values);
-        return highest < 60 && Boolean.TRUE.equals(values.get("solved" + highest))
+        return highest < PlayRequest.MAX_CAMPAIGN_LEVEL && Boolean.TRUE.equals(values.get("solved" + highest))
                 ? highest + 1 : highest;
     }
 }

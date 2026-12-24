@@ -24,9 +24,9 @@ public class ResumeCheck {
         values.put("level", 0); // Last opened Custom.
         assert CampaignProgress.nextLevel(values) == 8;
         values.put("solved60", true);
-        assert CampaignProgress.nextLevel(values) == 60;
+        assert CampaignProgress.nextLevel(values) == 61;
         values.clear();
-        values.put("level", 61);
+        values.put("level", PlayRequest.MAX_CAMPAIGN_LEVEL + 1);
         values.put("campaign", -1);
         assert CampaignProgress.nextLevel(values) == 1;
         values.put("level", 19); // Legacy last-level pointer without save or solved flag.
@@ -49,6 +49,45 @@ public class ResumeCheck {
             assert restored.key().equals(pendingFromNextOrMenu.key());
             assert Arrays.equals(restored.state(), pendingFromNextOrMenu.state());
         }
+        // All v1.2.2 legacy campaign definitions and save keys are unchanged.
+        for (int level = 1; level <= 60; level++) {
+            int width = 5 + (level - 1) / 10;
+            int mode = (level - 1) % 10 / 4;
+            assert PlayRequest.campaign(level).key().equals("v2/" + level + "/" + width
+                    + "/" + (width - mode) + "/" + mode + "/" + level);
+        }
+        int number = 61;
+        for (int mode = 3; mode <= 4; mode++) {
+            for (int width = 8; width <= 10; width++) {
+                for (int colors = width - 2; colors <= width; colors++) {
+                    assert PlayRequest.advancedLevel(width, colors, mode) == number;
+                    PlayRequest request = PlayRequest.campaign(number++);
+                    assert request.width == width && request.colors == colors && request.mode == mode;
+                    assert PlayRequest.fromState(request.state()).key().equals(request.key());
+                    PlayRequest custom = PlayRequest.custom(width, colors, mode, 99);
+                    assert custom.mode == mode;
+                    assert PlayRequest.fromState(custom.state()).mode == mode;
+                }
+            }
+        }
+        assert number == PlayRequest.MAX_CAMPAIGN_LEVEL + 1;
+        values.clear();
+        values.put("level", 1);
+        values.put(PlayRequest.campaign(69).key() + "/layout", "cached expert layout");
+        assert CampaignProgress.nextLevel(values) == 69;
+        values.put("solved69", true);
+        assert CampaignProgress.nextLevel(values) == 70;
+        values.put("solved78", true);
+        assert CampaignProgress.nextLevel(values) == 78;
+        assert PlayRequest.maxMode(7) == PlayRequest.HARD;
+        assert PlayRequest.maxMode(8) == PlayRequest.MASTER;
+        assert PlayRequest.coerceMode(7, PlayRequest.EXPERT) == PlayRequest.HARD;
+        assert PlayRequest.coerceMode(7, PlayRequest.MASTER) == PlayRequest.HARD;
+        assert PlayRequest.custom(7, 9, PlayRequest.MASTER, 99).mode == PlayRequest.HARD;
+        assert PlayRequest.custom(7, 9, PlayRequest.MASTER, 99).colors == 7;
+        assert PlayRequest.fromState(new long[]{0, 7, 6, 4, 99}) == null;
+        assert PlayRequest.daily(date).mode == PlayRequest.HARD;
+
         assert PlayRequest.fromState(null) == null;
         assert PlayRequest.fromState(new long[]{0, 11, 8, 2, 55}) == null;
         System.out.println("Resume checks passed");
