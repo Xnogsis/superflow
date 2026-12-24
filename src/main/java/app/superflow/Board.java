@@ -17,6 +17,7 @@ final class Board extends View {
     private int focus = -1;
     private int[] preview;
     private final boolean markers;
+    private final DragHaptics haptics;
     private float pulse;
     private android.animation.ValueAnimator animation;
     private float unit, left, top, lastX, lastY;
@@ -26,6 +27,8 @@ final class Board extends View {
         this.game = game;
         this.changed = changed;
         this.markers = markers;
+        haptics = new DragHaptics(context.getSharedPreferences("superflow", Context.MODE_PRIVATE)
+                .getInt("haptics", 0));
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
         setContentDescription("Connect matching colors and fill the grid");
@@ -168,6 +171,23 @@ final class Board extends View {
         lastY = py;
     }
 
+    private void feedback(int event) {
+        if (event == DragHaptics.NONE) return;
+        int effect;
+        if (event == DragHaptics.STEP) {
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                effect = haptics.strength == 3 ? HapticFeedbackConstants.SEGMENT_TICK
+                        : HapticFeedbackConstants.SEGMENT_FREQUENT_TICK;
+            } else effect = haptics.strength == 3 ? HapticFeedbackConstants.VIRTUAL_KEY
+                    : HapticFeedbackConstants.CLOCK_TICK;
+        } else if (haptics.strength == 1) effect = HapticFeedbackConstants.CLOCK_TICK;
+        else if (haptics.strength == 2) effect = HapticFeedbackConstants.VIRTUAL_KEY;
+        else effect = android.os.Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM
+                : HapticFeedbackConstants.LONG_PRESS;
+        // Respect the View and Android system haptic settings; no override flags.
+        performHapticFeedback(effect);
+    }
+
     @Override public boolean performClick() {
         return super.performClick();
     }
@@ -185,10 +205,12 @@ final class Board extends View {
         } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
             game.finish(true);
         } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+            DragHaptics.State before = DragHaptics.capture(game);
             for (int i = 0; i < event.getHistorySize(); i++) {
                 trace(event.getHistoricalX(i), event.getHistoricalY(i));
             }
             trace(event.getX(), event.getY());
+            feedback(haptics.transition(before, DragHaptics.capture(game), event.getEventTime()));
             if (action == MotionEvent.ACTION_UP) {
                 game.finish(false);
                 performClick();

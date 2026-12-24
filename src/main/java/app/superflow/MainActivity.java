@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
     private View undo, next;
     private ImageButton hint;
     private int preview = -1;
-    private boolean subpage;
+    private boolean subpage, settingsOpen;
     private int level, difficulty, size, pairs;
     private long seed;
     private String key;
@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private boolean launchIntro;
     private View introScreen;
     private ImageView introLogo;
+    private ImageButton launchGear;
     private Drawable introOverlay;
     private ValueAnimator introMotion;
     private final Runnable introFallback = this::finishIntro;
@@ -70,11 +71,13 @@ public class MainActivity extends Activity {
         prefs.edit().putInt("campaign", CampaignProgress.highestVisited(prefs.getAll())).apply();
         PlayRequest request = saved == null ? null : PlayRequest.fromState(saved.getLongArray("puzzleRequest"));
         if (request != null) play(request);
+        else if (saved != null && saved.getBoolean("settingsOpen")) settings();
         else menu();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         if (activeRequest != null) state.putLongArray("puzzleRequest", activeRequest.state());
+        state.putBoolean("settingsOpen", settingsOpen);
         super.onSaveInstanceState(state);
     }
 
@@ -158,6 +161,7 @@ public class MainActivity extends Activity {
         game = null;
         board = null;
         subpage = false;
+        settingsOpen = false;
         LinearLayout home = layout(true);
         home.setPadding(dp(24), dp(12), dp(24), dp(12));
         LinearLayout brand = layout(false);
@@ -190,20 +194,25 @@ public class MainActivity extends Activity {
             home.addView(existing);
             styleMenu(button(existing, "Continue custom", false, () -> play(savedCustom())));
         }
-        Switch marks = new Switch(this);
-        marks.setText("Endpoint symbols");
-        marks.setTextColor(MUTED);
-        marks.setChecked(prefs.getBoolean("marks", false));
-        marks.setMinHeight(dp(48));
-        marks.setPadding(dp(6), dp(4), dp(6), dp(4));
-        home.addView(marks, -1, -2);
-        marks.setOnCheckedChangeListener((view, enabled) -> prefs.edit().putBoolean("marks", enabled).apply());
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(home);
         // Reserve footer space instead of overlaying the scrollable menu.
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout actions = new FrameLayout(this);
+        ImageButton gear = new ImageButton(this);
+        gear.setImageResource(R.drawable.settings);
+        gear.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        gear.setPadding(dp(10), dp(10), dp(10), dp(10));
+        gear.setBackground(control(0xff1b2028, 12));
+        gear.setContentDescription("Settings");
+        gear.setTooltipText("Settings");
+        gear.setOnClickListener(view -> settings());
+        FrameLayout.LayoutParams gearParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END);
+        gearParams.setMargins(0, dp(4), dp(6), dp(4));
+        actions.addView(gear, gearParams);
+        screen.addView(actions, -1, -2);
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         TextView version = new TextView(this);
         version.setTextSize(11);
@@ -220,8 +229,13 @@ public class MainActivity extends Activity {
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
             // Leave the footer out rather than displaying an incorrect version.
         }
-        if (launchIntro) showLaunchMenu(screen, logo);
-        else show(screen);
+        if (launchIntro) {
+            launchGear = gear;
+            showLaunchMenu(screen, logo);
+        } else {
+            show(screen);
+            animateSettingsGear(gear, 0);
+        }
     }
 
     private void showLaunchMenu(View screen, ImageView logo) {
@@ -298,6 +312,10 @@ public class MainActivity extends Activity {
         ValueAnimator motion = ValueAnimator.ofFloat(0f, 1f);
         introMotion = motion;
         motion.setDuration(460);
+        if (launchGear != null) {
+            animateSettingsGear(launchGear, 110);
+            launchGear = null;
+        }
         motion.setInterpolator(new android.view.animation.PathInterpolator(.2f, 0f, .1f, 1f));
         motion.addUpdateListener(frame -> {
             if (introMotion != motion) return;
@@ -331,9 +349,64 @@ public class MainActivity extends Activity {
         if (introOverlay != null) root.getOverlay().remove(introOverlay);
         if (introLogo != null) introLogo.setAlpha(1f);
         if (introScreen != null) introScreen.setAlpha(1f);
+        if (launchGear != null) {
+            if (launchGear.isAttachedToWindow()) animateSettingsGear(launchGear, 0);
+            launchGear = null;
+        }
         introOverlay = null;
         introLogo = null;
         introScreen = null;
+    }
+
+    private void animateSettingsGear(View gear, long delay) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return;
+        gear.setRotation(-70f);
+        gear.animate().rotation(0f).setStartDelay(delay).setDuration(380)
+                .setInterpolator(new android.view.animation.PathInterpolator(.2f, 0f, .1f, 1f)).start();
+    }
+
+    private void settings() {
+        LinearLayout content = page("Settings", true);
+        content.setGravity(Gravity.TOP);
+        TextView hapticsTitle = label(content, "Haptics", 18, WHITE);
+        hapticsTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        label(content, "Light: connections only. Medium and Strong: movement and connections.", 14, MUTED);
+        String[] strengths = {"Off", "Light", "Medium", "Strong"};
+        int initial = Math.max(0, Math.min(strengths.length - 1, prefs.getInt("haptics", 0)));
+        Button[] choices = new Button[strengths.length];
+        for (int row = 0; row < 2; row++) {
+            LinearLayout line = layout(false);
+            content.addView(line, -1, -2);
+            for (int column = 0; column < 2; column++) {
+                int index = row * 2 + column;
+                choices[index] = button(line, strengths[index], index == initial, () -> {
+                    prefs.edit().putInt("haptics", index).apply();
+                    for (int i = 0; i < choices.length; i++) style(choices[i], i == index);
+                });
+            }
+        }
+        settingSwitch(content, "Endless mode", "Automatically continue after solving campaign or custom puzzles. Daily and the final campaign level stay manual.",
+                "endless");
+        settingSwitch(content, "Endpoint symbols", "Show a distinct symbol on each color's endpoints.",
+                "marks");
+    }
+
+    private void settingSwitch(LinearLayout content, String title, String subtitle, String key) {
+        Switch toggle = new Switch(this);
+        toggle.setText(title);
+        toggle.setTextSize(16);
+        toggle.setTextColor(WHITE);
+        toggle.setMinHeight(dp(52));
+        toggle.setPadding(dp(6), dp(8), dp(6), dp(2));
+        int[][] states = {new int[]{android.R.attr.state_checked}, new int[]{}};
+        toggle.setThumbTintList(new android.content.res.ColorStateList(states, new int[]{MINT, MUTED}));
+        toggle.setTrackTintList(new android.content.res.ColorStateList(states, new int[]{0xff247e70, SURFACE}));
+        toggle.setChecked(prefs.getBoolean(key, false));
+        content.addView(toggle, -1, -2);
+        TextView description = label(content, subtitle, 14, MUTED);
+        description.setGravity(Gravity.START);
+        description.setPadding(dp(6), 0, dp(6), dp(10));
+        toggle.setOnCheckedChangeListener((view, enabled) -> prefs.edit().putBoolean(key, enabled).apply());
     }
 
     private void styleMenu(Button item) {
@@ -348,6 +421,7 @@ public class MainActivity extends Activity {
         game = null;
         board = null;
         subpage = false;
+        settingsOpen = false;
         int width = request.width, colors = request.colors, mode = request.mode;
         long code = request.seed;
         String slot = request.key();
@@ -415,7 +489,10 @@ public class MainActivity extends Activity {
                 getResources().getConfiguration().screenHeightDp;
         LinearLayout screen = layout(!wide);
         preview = -1;
-        board = new Board(this, game, prefs.getBoolean("marks", false), this::refresh);
+        Game currentGame = game;
+        board = new Board(this, game, prefs.getBoolean("marks", false), () -> {
+            if (game == currentGame) refresh();
+        });
         screen.addView(board, wide ? new LinearLayout.LayoutParams(0, -1, 1)
                 : new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout tools = layout(wide);
@@ -442,14 +519,23 @@ public class MainActivity extends Activity {
             hint.setTooltipText("Reveal route");
         });
         next = tool(tools, R.drawable.next, "Next puzzle", () -> {
-            if (level > 0 && level < PlayRequest.MAX_CAMPAIGN_LEVEL) campaign(level + 1);
-            else if (level == 0) play(PlayRequest.custom(size, pairs, difficulty, randomSeed()));
-            else menu();
+            if (currentGame == game && game.won()) advancePuzzle();
         });
         next.setBackground(control(SURFACE, 12));
         next.setVisibility(View.GONE);
         show(screen);
-        refresh();
+        refresh(false);
+    }
+
+    private void advancePuzzle() {
+        if (level > 0 && level < PlayRequest.MAX_CAMPAIGN_LEVEL) campaign(level + 1);
+        else if (level == 0) {
+            PlayRequest nextRequest;
+            do {
+                nextRequest = PlayRequest.custom(size, pairs, difficulty, randomSeed());
+            } while (nextRequest.seed == seed || prefs.contains(nextRequest.key() + "/layout"));
+            play(nextRequest);
+        } else menu();
     }
 
     private void confirmRestart() {
@@ -471,14 +557,17 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
-    private void refresh() {
+    private void refresh() { refresh(true); }
+
+    private void refresh(boolean allowAutoAdvance) {
         preview = -1;
         board.clearPreview();
         hint.setImageResource(R.drawable.hint);
         hint.setContentDescription("Show a nudge");
         hint.setTooltipText("Show a nudge");
         boolean done = game.won();
-        if (done && next.getVisibility() != View.VISIBLE) {
+        boolean newlyWon = done && next.getVisibility() != View.VISIBLE;
+        if (newlyWon) {
             next.setScaleX(0);
             next.setScaleY(0);
             next.animate().scaleX(1).scaleY(1).setDuration(190).start();
@@ -492,6 +581,17 @@ public class MainActivity extends Activity {
         editor.putString(key + "/undo", new JSONArray(game.history).toString());
         if (done && level > 0) editor.putBoolean("solved" + level, true);
         editor.apply();
+        // Post after the touch/reveal event and the completed puzzle's save.
+        // A restored solved board is deliberately not auto-advanced.
+        if (allowAutoAdvance && newlyWon && prefs.getBoolean("endless", false)
+                && (level == 0 || (level > 0 && level < PlayRequest.MAX_CAMPAIGN_LEVEL))) {
+            Game completed = game;
+            PlayRequest request = activeRequest;
+            root.post(() -> {
+                if (!isDestroyed() && game == completed && activeRequest == request
+                        && completed.won() && prefs.getBoolean("endless", false)) advancePuzzle();
+            });
+        }
     }
 
     private List<List<Integer>> decode(JSONArray array) throws JSONException {
@@ -534,7 +634,12 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout page(String title) {
+        return page(title, false);
+    }
+
+    private LinearLayout page(String title, boolean settingsPage) {
         subpage = true;
+        settingsOpen = settingsPage;
         LinearLayout screen = layout(true);
         screen.setGravity(Gravity.TOP);
         LinearLayout heading = layout(false);
@@ -546,12 +651,22 @@ public class MainActivity extends Activity {
         name.setTextColor(WHITE);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         heading.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageView pageGear = null;
+        if (settingsPage) {
+            pageGear = new ImageView(this);
+            pageGear.setImageResource(R.drawable.settings);
+            pageGear.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            pageGear.setPadding(dp(10), dp(10), dp(10), dp(10));
+            pageGear.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            heading.addView(pageGear, dp(48), dp(48));
+        }
         LinearLayout content = layout(true);
         content.setPadding(dp(12), dp(12), dp(12), dp(12));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         show(screen);
+        if (pageGear != null) animateSettingsGear(pageGear, 0);
         return content;
     }
 
