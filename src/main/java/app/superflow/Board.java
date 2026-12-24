@@ -53,12 +53,16 @@ final class Board extends View {
                     cy + radius, unit * .08f, unit * .08f, paint);
         }
         paint.setStyle(Paint.Style.STROKE);
+        DragVisual drag = unit > 0 ? DragVisual.at(game, (lastX - left) / unit, (lastY - top) / unit) : null;
         for (int i = 0; i < puzzle.pairs; i++) {
             List<Integer> path = game.paths.get(i);
             if (path.isEmpty()) continue;
             line.rewind();
             line.moveTo(x(path.get(0)), y(path.get(0)));
-            for (int cell : path) line.lineTo(x(cell), y(cell));
+            boolean live = drag != null && drag.color == i;
+            int end = path.size() - (live && drag.shortenHead ? 1 : 0);
+            for (int j = 1; j < end; j++) line.lineTo(x(path.get(j)), y(path.get(j)));
+            if (live) line.lineTo(left + unit * drag.x, top + unit * drag.y);
             paint.setColor(COLORS[i]);
             paint.setAlpha(24);
             paint.setStrokeWidth(unit * .54f);
@@ -192,7 +196,7 @@ final class Board extends View {
                 if (game.won() || (focus >= 0 && game.connected(focus))) pulse(focus);
             }
         }
-        invalidate();
+        postInvalidateOnAnimation();
         return true;
     }
 }

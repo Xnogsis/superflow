@@ -201,8 +201,27 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(home);
-        if (launchIntro) showLaunchMenu(scroll, logo);
-        else show(scroll);
+        // Reserve footer space instead of overlaying the scrollable menu.
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView version = new TextView(this);
+        version.setTextSize(11);
+        version.setTextColor(MUTED);
+        version.setGravity(Gravity.END);
+        version.setPadding(dp(6), 0, dp(6), dp(3));
+        try {
+            String currentVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (currentVersion != null) {
+                version.setText("v" + currentVersion);
+                version.setContentDescription("Version " + currentVersion);
+                screen.addView(version, new LinearLayout.LayoutParams(-1, -2));
+            }
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            // Leave the footer out rather than displaying an incorrect version.
+        }
+        if (launchIntro) showLaunchMenu(screen, logo);
+        else show(screen);
     }
 
     private void showLaunchMenu(View screen, ImageView logo) {

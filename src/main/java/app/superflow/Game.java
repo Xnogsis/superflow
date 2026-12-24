@@ -146,6 +146,13 @@ final class Game {
         for (int step : route) extend(step);
     }
 
+    int dragColor() { return active; }
+
+    boolean dragPreviewAllowed(int cell) {
+        return active >= 0 && cell >= 0 && cell < puzzle.terminal.length
+                && !connected(active) && dragCellFree(cell) && !paths.get(active).contains(cell);
+    }
+
     private boolean dragCellFree(int cell) {
         if (puzzle.terminal[cell] >= 0 && puzzle.terminal[cell] != active) return false;
         for (int color = 0; color < paths.size(); color++) {
