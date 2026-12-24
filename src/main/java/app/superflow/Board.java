@@ -7,22 +7,25 @@ import java.util.List;
 
 final class Board extends View {
     private static final int[] COLORS = {
-        0xff4ae2bf, 0xffff646e, 0xffffca45, 0xff558aff, 0xffb280ff,
-        0xff9ee04c, 0xfff36cca, 0xff46cffd, 0xffff903b, 0xffeaeef6
+        0xff0dc99a, 0xffff646e, 0xffffca45, 0xff636bff, 0xffb280ff,
+        0xffb2ef43, 0xfff36cca, 0xff51d9ff, 0xffff903b, 0xffeaeef6
     };
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Game game;
     private final Runnable changed;
     private final Path line = new Path();
     private int focus = -1;
+    private int[] preview;
+    private final boolean markers;
     private float pulse;
     private android.animation.ValueAnimator animation;
     private float unit, left, top, lastX, lastY;
 
-    Board(Context context, Game game, Runnable changed) {
+    Board(Context context, Game game, boolean markers, Runnable changed) {
         super(context);
         this.game = game;
         this.changed = changed;
+        this.markers = markers;
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
         setContentDescription("Connect matching colors and fill the grid");
@@ -57,12 +60,22 @@ final class Board extends View {
             line.moveTo(x(path.get(0)), y(path.get(0)));
             for (int cell : path) line.lineTo(x(cell), y(cell));
             paint.setColor(COLORS[i]);
-            paint.setAlpha(38);
-            paint.setStrokeWidth(unit * .78f);
+            paint.setAlpha(24);
+            paint.setStrokeWidth(unit * .54f);
             canvas.drawPath(line, paint);
             paint.setAlpha(255);
-            paint.setStrokeWidth(unit * .28f);
+            paint.setStrokeWidth(unit * .24f);
             canvas.drawPath(line, paint);
+        }
+        if (preview != null) {
+            paint.setColor(COLORS[focus]);
+            paint.setStrokeWidth(unit * .12f);
+            float startX = x(preview[0]), startY = y(preview[0]);
+            float dx = x(preview[1]) - startX, dy = y(preview[1]) - startY;
+            for (int i = 2; i <= 5; i++) {
+                canvas.drawPoint(startX + dx * i / 6, startY + dy * i / 6, paint);
+            }
+            canvas.drawCircle(x(preview[1]), y(preview[1]), unit * .19f, paint);
         }
         paint.setStyle(Paint.Style.FILL);
         boolean won = game.won();
@@ -71,15 +84,64 @@ final class Board extends View {
             if (color < 0) continue;
             float scale = color == focus || won ? pulse : 0;
             paint.setColor(COLORS[color]);
-            canvas.drawCircle(x(cell), y(cell), unit * (.33f + .09f * scale), paint);
+            canvas.drawCircle(x(cell), y(cell), unit * (.32f + .065f * scale), paint);
+            if (markers) mark(canvas, cell, color);
         }
+    }
+
+    private void mark(Canvas canvas, int cell, int color) {
+        float cx = x(cell), cy = y(cell), r = unit * .12f;
+        paint.setColor(0xff141820);
+        paint.setStrokeWidth(unit * .045f);
+        switch (color) {
+            case 0: canvas.drawCircle(cx, cy, r, paint); break;
+            case 1: canvas.drawRect(cx - r, cy - r, cx + r, cy + r, paint); break;
+            case 2:
+                line.rewind();
+                line.moveTo(cx, cy - r);
+                line.lineTo(cx + r, cy + r);
+                line.lineTo(cx - r, cy + r);
+                line.close();
+                canvas.drawPath(line, paint);
+                break;
+            case 3: canvas.drawLine(cx - r, cy, cx + r, cy, paint); break;
+            case 4: canvas.drawLine(cx, cy - r, cx, cy + r, paint); break;
+            case 5: canvas.drawLine(cx - r, cy + r, cx + r, cy - r, paint); break;
+            case 6:
+                canvas.drawLine(cx - r, cy - r, cx + r, cy + r, paint);
+                canvas.drawLine(cx - r, cy + r, cx + r, cy - r, paint);
+                break;
+            case 7:
+                canvas.drawCircle(cx - r * .7f, cy, r * .44f, paint);
+                canvas.drawCircle(cx + r * .7f, cy, r * .44f, paint);
+                break;
+            case 8:
+                canvas.drawLine(cx - r, cy - r * .5f, cx + r, cy - r * .5f, paint);
+                canvas.drawLine(cx - r, cy + r * .5f, cx + r, cy + r * .5f, paint);
+                break;
+            case 9:
+                paint.setStyle(Paint.Style.STROKE);
+                canvas.drawCircle(cx, cy, r, paint);
+                paint.setStyle(Paint.Style.FILL);
+                break;
+        }
+    }
+
+    void nudge(int color) {
+        preview = game.nudge(color);
+        pulse(color);
+    }
+
+    void clearPreview() {
+        preview = null;
+        invalidate();
     }
 
     void pulse(int color) {
         if (animation != null) animation.cancel();
         focus = color;
         animation = android.animation.ValueAnimator.ofFloat(0, 1, 0);
-        animation.setDuration(game.won() ? 460 : 230);
+        animation.setDuration(game.won() ? 380 : 190);
         animation.addUpdateListener(frame -> {
             pulse = (float) frame.getAnimatedValue();
             invalidate();
@@ -106,6 +168,10 @@ final class Board extends View {
         lastY = py;
     }
 
+    @Override public boolean performClick() {
+        return super.performClick();
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
@@ -113,6 +179,7 @@ final class Board extends View {
             lastY = event.getY();
             int cell = cellAt(lastX, lastY);
             if (cell < 0 || game.won()) return false;
+            clearPreview();
             game.begin(cell);
             pulse(game.puzzle.terminal[cell]);
         } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -124,6 +191,7 @@ final class Board extends View {
             trace(event.getX(), event.getY());
             if (action == MotionEvent.ACTION_UP) {
                 game.finish(false);
+                performClick();
                 changed.run();
                 if (game.won() || (focus >= 0 && game.connected(focus))) pulse(focus);
             }
