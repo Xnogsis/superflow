@@ -162,7 +162,7 @@ final class Board extends View {
         int steps = (int) (Math.max(Math.abs(dx), Math.abs(dy)) * 4 / unit) + 1;
         for (int i = 1; i <= steps; i++) {
             int cell = cellAt(lastX + dx * i / steps, lastY + dy * i / steps);
-            if (cell >= 0) game.extend(cell);
+            if (cell >= 0) game.dragTo(cell, Math.abs(dx) >= Math.abs(dy));
         }
         lastX = px;
         lastY = py;

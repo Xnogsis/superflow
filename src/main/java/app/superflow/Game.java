@@ -57,6 +57,54 @@ final class Game {
         path.add(cell);
     }
 
+    // Touch dragging treats other pipes as obstacles. The two possible one-cell
+    // bends let a diagonal finger sample follow an available orthogonal corner.
+    // Longer jumps are never inferred; the View samples movement along the swipe.
+    void dragTo(int cell, boolean horizontalFirst) {
+        if (active < 0 || cell < 0 || cell >= puzzle.terminal.length) return;
+        List<Integer> path = paths.get(active);
+        int head = path.get(path.size() - 1);
+        if (cell == head || !dragCellFree(cell)) return;
+        if (puzzle.distance(head, cell) == 1) {
+            extend(cell);
+            return;
+        }
+        int n = puzzle.size;
+        if (Math.abs(head / n - cell / n) != 1 || Math.abs(head % n - cell % n) != 1) return;
+        int horizontal = head / n * n + cell % n;
+        int vertical = cell / n * n + head % n;
+        int first = horizontalFirst ? horizontal : vertical;
+        int second = horizontalFirst ? vertical : horizontal;
+        // Retracing an immediately preceding bend should unwind the path rather
+        // than adding an unnecessary detour on the opposite side of a corner.
+        if (path.size() >= 2 && path.get(path.size() - 2) == second) {
+            int swap = first;
+            first = second;
+            second = swap;
+        }
+        int bend = canBend(path, first) ? first : canBend(path, second) ? second : -1;
+        if (bend < 0) return;
+        extend(bend);
+        extend(cell);
+    }
+
+    private boolean dragCellFree(int cell) {
+        if (puzzle.terminal[cell] >= 0 && puzzle.terminal[cell] != active) return false;
+        for (int color = 0; color < paths.size(); color++) {
+            if (color != active && paths.get(color).contains(cell)) return false;
+        }
+        return true;
+    }
+
+    private boolean canBend(List<Integer> path, int cell) {
+        if (!dragCellFree(cell)) return false;
+        // Backtracking through our own pipe is valid, including its starting dot.
+        if (path.contains(cell)) return true;
+        // A matching end dot is allowed as the swipe target, not as an
+        // intermediate bend: the pipe would finish before reaching the finger.
+        return !connected(active) && puzzle.terminal[cell] < 0;
+    }
+
     void finish(boolean cancel) {
         if (before == null) return;
         active = -1;

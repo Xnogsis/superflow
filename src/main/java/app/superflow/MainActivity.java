@@ -22,6 +22,7 @@ public class MainActivity extends Activity {
     private static final String[] MODES = {"Easy", "Medium", "Hard"};
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Future<?> pending;
+    private PlayRequest activeRequest;
     private FrameLayout root;
     private SharedPreferences prefs;
     private Game game;
@@ -50,22 +51,25 @@ public class MainActivity extends Activity {
         pairs = Math.min(size, Math.max(size - 2, prefs.getInt("pairs", 5)));
         difficulty = prefs.getInt("mode", 0);
         seed = prefs.getLong("seed", 1);
-        if (saved != null && saved.getBoolean("playing")) resume();
+        prefs.edit().putInt("campaign", CampaignProgress.highestVisited(prefs.getAll())).apply();
+        PlayRequest request = saved == null ? null : PlayRequest.fromState(saved.getLongArray("puzzleRequest"));
+        if (request != null) play(request);
         else menu();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
-        state.putBoolean("playing", game != null);
+        if (activeRequest != null) state.putLongArray("puzzleRequest", activeRequest.state());
         super.onSaveInstanceState(state);
     }
 
     @Override protected void onDestroy() {
+        activeRequest = null;
         worker.shutdownNow();
         super.onDestroy();
     }
 
     @Override public void onBackPressed() {
-        if (game != null || pending != null || subpage) menu();
+        if (activeRequest != null || subpage) menu();
         else super.onBackPressed();
     }
 
@@ -130,6 +134,7 @@ public class MainActivity extends Activity {
     private void menu() {
         if (pending != null) pending.cancel(true);
         pending = null;
+        activeRequest = null;
         game = null;
         board = null;
         subpage = false;
@@ -145,15 +150,14 @@ public class MainActivity extends Activity {
         name.setLetterSpacing(-.04f);
         LinearLayout primary = layout(false);
         home.addView(primary);
-        int last = prefs.getInt("campaign", level > 0 ? level : 1);
-        int selected = last < 60 && prefs.getBoolean("solved" + last, false) ? last + 1 : last;
+        int selected = CampaignProgress.nextLevel(prefs.getAll());
         button(primary, "Play level " + selected, true, () -> campaign(selected));
         LinearLayout modes = layout(false);
         home.addView(modes);
         styleMenu(button(modes, "Levels", false, this::levels));
-        long today = LocalDate.now().toEpochDay();
-        boolean dailySaved = prefs.contains(puzzleKey(-1, 8, 6, 2, today) + "/layout");
-        styleMenu(button(modes, dailySaved ? "Continue daily" : "Daily", false, () -> play(-1, 8, 6, 2, today)));
+        boolean dailySaved = prefs.contains(PlayRequest.daily(LocalDate.now()).key() + "/layout");
+        styleMenu(button(modes, dailySaved ? "Continue daily" : "Daily", false,
+                () -> play(PlayRequest.daily(LocalDate.now()))));
         LinearLayout create = layout(false);
         home.addView(create);
         styleMenu(button(create, "Create puzzle", false, this::custom));
@@ -183,21 +187,24 @@ public class MainActivity extends Activity {
         item.setStateListAnimator(null);
     }
 
-    private void resume() {
-        if (level > 0) campaign(level);
-        else play(level, size, pairs, difficulty, seed);
-    }
-
-    private String puzzleKey(int number, int width, int colors, int mode, long code) {
-        return "v2/" + number + "/" + width + "/" + colors + "/" + mode + "/" + code;
-    }
-
     private void play(int number, int width, int colors, int mode, long code) {
-        String slot = puzzleKey(number, width, colors, mode, code);
+        play(new PlayRequest(number, width, colors, mode, code));
+    }
+
+    private void play(PlayRequest request) {
+        if (pending != null) pending.cancel(true);
+        pending = null;
+        activeRequest = request;
+        game = null;
+        board = null;
+        subpage = false;
+        int width = request.width, colors = request.colors, mode = request.mode;
+        long code = request.seed;
+        String slot = request.key();
         String layout = prefs.getString(slot + "/layout", null);
         if (layout != null) {
             try {
-                open(new Puzzle(width, colors, decode(new JSONArray(layout))), number, mode, code, slot);
+                open(new Puzzle(width, colors, decode(new JSONArray(layout))), request);
                 return;
             } catch (JSONException | IllegalArgumentException invalid) {
                 prefs.edit().remove(slot + "/layout").apply();
@@ -212,14 +219,17 @@ public class MainActivity extends Activity {
         pending = worker.submit(() -> {
             Puzzle puzzle = new Puzzle(width, colors, mode, code);
             runOnUiThread(() -> {
-                if (isDestroyed() || loading.getParent() != root) return;
+                if (isDestroyed() || activeRequest != request || loading.getParent() != root) return;
                 prefs.edit().putString(slot + "/layout", new JSONArray(puzzle.solution).toString()).apply();
-                open(puzzle, number, mode, code, slot);
+                open(puzzle, request);
             });
         });
     }
 
-    private void open(Puzzle puzzle, int number, int mode, long code, String slot) {
+    private void open(Puzzle puzzle, PlayRequest request) {
+        if (activeRequest != request) return;
+        int number = request.number, mode = request.mode;
+        long code = request.seed;
         pending = null;
         subpage = false;
         level = number;
@@ -227,12 +237,12 @@ public class MainActivity extends Activity {
         seed = code;
         size = puzzle.size;
         pairs = puzzle.pairs;
-        key = slot;
+        key = request.key();
         game = new Game(puzzle);
         restore();
         SharedPreferences.Editor edit = prefs.edit().putInt("level", number).putInt("size", size)
                 .putInt("pairs", pairs).putInt("mode", mode).putLong("seed", code);
-        if (number > 0) edit.putInt("campaign", Math.max(prefs.getInt("campaign", 1), number));
+        if (number > 0) edit.putInt("campaign", Math.max(CampaignProgress.highestVisited(prefs.getAll()), number));
         if (number == 0) edit.putInt("custom-size", size).putInt("custom-pairs", pairs)
                 .putInt("custom-mode", mode).putLong("custom-seed", code);
         edit.apply();
@@ -370,9 +380,7 @@ public class MainActivity extends Activity {
     }
 
     private void campaign(int number) {
-        int size = 5 + (number - 1) / 10;
-        int mode = (number - 1) % 10 / 4;
-        play(number, size, size - mode, mode, number);
+        play(PlayRequest.campaign(number));
     }
 
     private LinearLayout page(String title) {
@@ -399,8 +407,7 @@ public class MainActivity extends Activity {
 
     private void levels() {
         LinearLayout list = page("Levels");
-        int last = prefs.getInt("campaign", level > 0 ? level : 1);
-        int current = last < 60 && prefs.getBoolean("solved" + last, false) ? last + 1 : last;
+        int current = CampaignProgress.nextLevel(prefs.getAll());
         for (int size = 5; size <= 10; size++) {
             label(list, size + " × " + size, 16, MUTED);
             for (int row = 0; row < 2; row++) {
