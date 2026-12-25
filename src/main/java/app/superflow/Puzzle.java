@@ -22,7 +22,7 @@ final class Puzzle {
         if (solution.size() != pairs) throw new IllegalArgumentException();
         for (int color = 0; color < pairs; color++) {
             List<Integer> path = solution.get(color);
-            if (path.size() < 3) throw new IllegalArgumentException();
+            if (path.size() < 2) throw new IllegalArgumentException();
             int last = path.get(0);
             for (int i = 0; i < path.size(); i++) {
                 int cell = path.get(i);
