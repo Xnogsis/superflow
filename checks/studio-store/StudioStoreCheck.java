@@ -85,6 +85,44 @@ public final class StudioStoreCheck {
         e = store.savePlayable(id, e.title, original, a, "MULTIPLE");
         assert e.revision == 1 && e.playable();
 
+        // Exercise the same clear -> autosave -> reopen path used by StudioEditor.
+        for (boolean drawnMode : new boolean[]{false,true}) {
+            StudioDraft initial = drawnMode ? drawing(a) : dots(a);
+            StudioStore.Entry temp = store.create("Clear recovery", initial);
+            String tempId = temp.id;
+            temp = store.savePlayable(tempId, temp.title, initial, a, "MULTIPLE");
+            StudioDraft editor = store.get(tempId).draft.copy();
+            editor.clear();
+            assert editor.filled() == 0 && editor.canUndo();
+            AtomicFile.dropNextCommit = true;
+            try { store.updateDraft(tempId, temp.title, editor); throw new AssertionError("Clear commit failure not detected"); }
+            catch (UncheckedIOException expected) {}
+            assert store.get(tempId).playable() && store.get(tempId).draft.paths.equals(initial.paths);
+            temp = store.updateDraft(tempId, temp.title, editor);
+            assert !temp.playable() && temp.revision == 1;
+            assert editor.undo() && editor.paths.equals(initial.paths); // Immediate undo control.
+            temp = store.updateDraft(tempId, temp.title, editor);
+            editor.clear();
+            temp = store.updateDraft(tempId, "Renamed while blank", editor);
+            StudioStore afterRestart = new StudioStore(directory);
+            StudioStore.Entry blank = afterRestart.get(tempId);
+            assert blank.title.equals("Renamed while blank") && blank.draft.filled() == 0 && blank.revision == 1;
+            StudioDraft restoredEditor = blank.draft.copy();
+            assert restoredEditor.canUndo() && restoredEditor.undo() && restoredEditor.paths.equals(initial.paths);
+            temp = afterRestart.updateDraft(tempId, blank.title, restoredEditor);
+            assert temp.revision == 1 && !temp.playable();
+            assert afterRestart.savePlayable(tempId, temp.title, restoredEditor, a, "MULTIPLE").revision == 1;
+            restoredEditor.clear();
+            temp = afterRestart.updateDraft(tempId, temp.title, restoredEditor);
+            StudioDraft newWork = new StudioStore(directory).get(tempId).draft.copy();
+            if (drawnMode) { assert newWork.beginStroke(0,8); assert newWork.dragStroke(9); newWork.endStroke(false); }
+            else assert newWork.placeDot(0,8);
+            afterRestart.updateDraft(tempId, temp.title, newWork);
+            StudioDraft reopenedEdit = new StudioStore(directory).get(tempId).draft.copy();
+            assert reopenedEdit.paths.equals(newWork.paths) && !reopenedEdit.canUndo();
+            store.delete(tempId);
+        }
+
         // Make a genuinely different endpoint layout and certify it exactly once.
         List<List<Integer>> b = Arrays.asList(
                 path(0, 1, 2, 3, 4, 9, 8, 7, 6, 5),

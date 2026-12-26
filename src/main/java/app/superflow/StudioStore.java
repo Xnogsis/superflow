@@ -121,6 +121,7 @@ final class StudioStore {
             draft.paths.clear();
             draft.paths.addAll(paths);
             validateDraft(draft);
+            if (body.has("beforeClear")) draft.loadClearRecovery(readPaths(body.getJSONArray("beforeClear")));
             List<List<Integer>> solution = readPaths(json.getJSONArray("solution"));
             if (revision < 0 || created < 0 || updated < created || validation.isEmpty()
                     || (revision == 0) != geometry.isEmpty() || !validStatus(validation, !solution.isEmpty()))
@@ -149,7 +150,8 @@ final class StudioStore {
         validateDraft(draft);
         String name = normalizeTitle(title);
         boolean unchanged = sameDraft(previous.draft, draft);
-        if (unchanged && previous.title.equals(name)) return previous;
+        if (unchanged && previous.title.equals(name)
+                && java.util.Objects.equals(previous.draft.clearRecoveryPaths(), draft.clearRecoveryPaths())) return previous;
         return write(new Entry(id, name, previous.created, touched(previous), previous.revision,
                 draft, unchanged ? previous.solution : new ArrayList<>(),
                 unchanged ? previous.validation : DRAFT, previous.publishedGeometry));
@@ -208,6 +210,8 @@ final class StudioStore {
         try {
             JSONObject draft = new JSONObject().put("size", entry.draft.size)
                     .put("drawMode", entry.draft.drawMode).put("paths", writePaths(entry.draft.paths));
+            List<List<Integer>> beforeClear = entry.draft.clearRecoveryPaths();
+            if (beforeClear != null) draft.put("beforeClear", writePaths(beforeClear));
             JSONObject json = new JSONObject().put("schema", SCHEMA).put("id", entry.id)
                     .put("title", entry.title).put("created", entry.created).put("updated", entry.updated)
                     .put("revision", entry.revision).put("validation", entry.validation)

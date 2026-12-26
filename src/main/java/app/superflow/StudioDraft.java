@@ -20,7 +20,7 @@ final class StudioDraft {
     final boolean drawMode;
     final List<List<Integer>> paths=new ArrayList<>();
     private final Deque<List<List<Integer>>> undo=new ArrayDeque<>(), redo=new ArrayDeque<>();
-    private List<List<Integer>> strokeBefore;
+    private List<List<Integer>> strokeBefore, clearRecovery;
     private int active=-1;
     StudioDraft(int size, boolean drawMode, int colors) {
         if(size<5 || size>10 || colors<2 || colors>10 || colors*2>size*size) throw new IllegalArgumentException("Invalid studio dimensions");
@@ -30,8 +30,22 @@ final class StudioDraft {
     StudioDraft(StudioDraft source) {
         this(source.size,source.drawMode,source.colorCount());
         restore(source.paths);
+        clearRecovery=source.clearRecoveryPaths();
     }
     StudioDraft copy() { return new StudioDraft(this); }
+    // Only the most recent clear is durable, and only until another board edit.
+    List<List<Integer>> clearRecoveryPaths() {
+        return clearRecovery==null || filled()!=0 ? null : clonePaths(clearRecovery);
+    }
+    void loadClearRecovery(List<List<Integer>> snapshot) {
+        if(filled()!=0 || snapshot==null || snapshot.size()!=colorCount())
+            throw new IllegalArgumentException("Invalid clear recovery");
+        StudioDraft recovered=new StudioDraft(size,drawMode,colorCount());
+        recovered.restore(snapshot);
+        if(!recovered.validStructure() || recovered.filled()==0)
+            throw new IllegalArgumentException("Invalid clear recovery paths");
+        clearRecovery=clonePaths(snapshot);
+    }
     int colorCount() { return paths.size(); }
     private boolean validColor(int c) { return c>=0 && c<colorCount(); }
     private boolean validCell(int cell) { return cell>=0 && cell<size*size; }
@@ -54,12 +68,25 @@ final class StudioDraft {
         stack.push(state); if(stack.size()>100) stack.removeLast();
     }
     private void commit(List<List<Integer>> before) {
-        if(!before.equals(paths)) { push(undo,before); redo.clear(); }
+        if(!before.equals(paths)) { push(undo,before); redo.clear(); clearRecovery=null; }
     }
-    boolean canUndo() { return strokeBefore==null && !undo.isEmpty(); }
+    boolean canUndo() { return strokeBefore==null && (!undo.isEmpty() || (clearRecovery!=null && filled()==0)); }
     boolean canRedo() { return strokeBefore==null && !redo.isEmpty(); }
-    boolean undo() { if(!canUndo()) return false; push(redo,clonePaths(paths)); restore(undo.pop()); return true; }
-    boolean redo() { if(!canRedo()) return false; push(undo,clonePaths(paths)); restore(redo.pop()); return true; }
+    boolean undo() {
+        if(!canUndo()) return false;
+        push(redo,clonePaths(paths));
+        restore(undo.isEmpty()?clearRecovery:undo.pop());
+        clearRecovery=null;
+        return true;
+    }
+    boolean redo() {
+        if(!canRedo()) return false;
+        List<List<Integer>> before=clonePaths(paths);
+        boolean hadContent=filled()>0;
+        push(undo,before); restore(redo.pop());
+        clearRecovery=hadContent && filled()==0?before:null;
+        return true;
+    }
     boolean placeDot(int color,int cell) {
         if(drawMode || !validColor(color) || !validCell(cell) || strokeBefore!=null) return false;
         int other=owner(cell); if(other>=0 && other!=color) return false;
@@ -106,8 +133,9 @@ final class StudioDraft {
         List<List<Integer>> before=clonePaths(paths); paths.get(color).clear(); commit(before);
     }
     void clear() {
-        if(strokeBefore!=null) return;
+        if(strokeBefore!=null || filled()==0) return;
         List<List<Integer>> before=clonePaths(paths); for(List<Integer> path:paths) path.clear(); commit(before);
+        clearRecovery=clonePaths(before);
     }
     int filled() { int count=0; for(List<Integer> path:paths) count+=path.size(); return count; }
     /** Checks persisted drafts as well as live editor state, allowing incomplete paths. */

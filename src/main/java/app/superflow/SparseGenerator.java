@@ -190,6 +190,9 @@ final class SparseGenerator {
         new Entry(10, 5, 4, "4:DD;3:DDDDDDRRRRRUUUUULL;35:LDDRRRUUU;45:RUULUURRRRDDDDDDDLLLLLLLUUUUUUULLDDDDDDDDDRRRRRRR;11:DDDDDDDRRRRRRRRDL"),
     };
 
+    static boolean supportsMax(int n,int pairs){return MaxGenerator.supports(n,pairs);}
+    static Generator generateAdvanced(int n,int pairs,long seed){return MaxGenerator.generate(n,pairs,seed);}
+
     static boolean supports(int size, int pairs, int mode) {
         if (size < 8 || size > 10 || pairs < 3 || pairs > 5 || mode < 3 || mode > 4) return false;
         int count = 0;
@@ -220,7 +223,7 @@ final class SparseGenerator {
         return build(size, pairs, seed, vary(size, pairs, mode, base, choice));
     }
 
-    private static Generator build(int size, int pairs, long seed, List<List<Integer>> paths) {
+    static Generator build(int size, int pairs, long seed, List<List<Integer>> paths) {
         Generator g = new Generator(size, pairs, seed);
         g.paths.clear();
         g.paths.addAll(paths);
@@ -229,7 +232,7 @@ final class SparseGenerator {
         return g;
     }
 
-    private static List<List<Integer>> transform(int size, List<List<Integer>> base, Random choice) {
+    static List<List<Integer>> transform(int size, List<List<Integer>> base, Random choice) {
         int symmetry = choice.nextInt(8);
         List<List<Integer>> paths = new ArrayList<>();
         for (List<Integer> route : base) {
@@ -280,7 +283,7 @@ final class SparseGenerator {
         return Math.abs(a/n-b/n)+Math.abs(a%n-b%n);
     }
 
-    private static void mutate(int n, List<List<Integer>> paths, Random r) {
+    static void mutate(int n, List<List<Integer>> paths, Random r) {
         List<Integer> a = paths.get(r.nextInt(paths.size()));
         if (r.nextBoolean()) Collections.reverse(a);
         int x = a.get(a.size()-1);

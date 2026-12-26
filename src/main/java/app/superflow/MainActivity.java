@@ -25,10 +25,11 @@ public class MainActivity extends Activity {
     private static final int MUTED = 0xffaeb8c8;
     // splash_icon has a 120dp brand viewport centered on its 240dp canvas.
     private static final float NATIVE_LOGO_FRACTION = .5f;
-    private static final String[] MODES = {"Easy", "Medium", "Hard", "Expert", "Master"};
+    private static final String[] MODES = {"Easy", "Medium", "Hard", "Expert", "Master", "Max"};
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Future<?> pending;
     private PlayRequest activeRequest;
+    private boolean pendingMaxRotation;
     private FrameLayout root;
     private SharedPreferences prefs;
     private Game game;
@@ -71,7 +72,7 @@ public class MainActivity extends Activity {
         setContentView(root);
         level = prefs.getInt("level", 1);
         size = Math.max(5, Math.min(10, prefs.getInt("size", 5)));
-        difficulty = PlayRequest.coerceMode(size, prefs.getInt("mode", 0));
+        difficulty = PlayRequest.coerceCustomMode(size, prefs.getInt("mode", 0));
         pairs = PlayRequest.coercePairs(size, prefs.getInt("pairs", 5), difficulty);
         seed = prefs.getLong("seed", 1);
         prefs.edit().putInt("campaign", CampaignProgress.highestVisited(prefs.getAll())).apply();
@@ -86,13 +87,14 @@ public class MainActivity extends Activity {
             else if (("editor".equals(studio) || "test".equals(studio)) && id != null) studioEdit(id);
             else if ("setup".equals(studio)) studioSetup();
             else studioLibrary();
-        } else if (request != null) play(request);
+        } else if (request != null) play(request, saved.getBoolean("pendingMaxRotation"));
         else if (saved != null && saved.getBoolean("settingsOpen")) settings();
         else menu();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         if (activeRequest != null) state.putLongArray("puzzleRequest", activeRequest.state());
+        state.putBoolean("pendingMaxRotation", pendingMaxRotation);
         state.putBoolean("settingsOpen", settingsOpen);
         state.putString("studioScreen", studioScreen);
         state.putString("studioId", studioId);
@@ -480,7 +482,11 @@ public class MainActivity extends Activity {
         item.setStateListAnimator(null);
     }
 
-    private void play(PlayRequest request) {
+    private void play(PlayRequest request) { play(request, false); }
+
+    private void play(PlayRequest request, boolean preferNewMax) {
+        final boolean rotateMax = preferNewMax && request.mode == PlayRequest.MAX;
+        pendingMaxRotation = rotateMax;
         studioScreen = null; studioId = null; studioEditor = null; studioTestEditor = null; studioEpoch++;
         if (pending != null) pending.cancel(true);
         pending = null;
@@ -507,10 +513,33 @@ public class MainActivity extends Activity {
         indicator.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(MUTED));
         loading.addView(indicator, dp(28), dp(28));
         show(loading);
+        final List<String> recent = rotateMax
+                ? RecentMax.decode(prefs.getString(RecentMax.key(request), "")) : Collections.emptyList();
         pending = worker.submit(() -> {
             final Puzzle puzzle;
+            final PlayRequest chosen;
             try {
-                puzzle = new Puzzle(width, colors, mode, code);
+                Puzzle bestPuzzle = null;
+                PlayRequest bestRequest = request, candidate = request;
+                int bestRank = -1, attempts = rotateMax ? RecentMax.ATTEMPTS : 1;
+                Random choices = new Random(code ^ 0xd1b54a32d192ed03L);
+                Set<Long> attempted = new HashSet<>();
+                for (int i = 0; i < attempts && candidate != null; i++) {
+                    if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+                    attempted.add(candidate.seed);
+                    Puzzle generated = new Puzzle(width, colors, mode, candidate.seed);
+                    int rank = rotateMax ? RecentMax.rank(recent,
+                            SparseGenerator.geometry(width, generated.solution)) : RecentMax.LIMIT;
+                    if (rank > bestRank) {
+                        bestRank = rank;
+                        bestPuzzle = generated;
+                        bestRequest = candidate;
+                    }
+                    if (rank == RecentMax.LIMIT || i + 1 == attempts) break;
+                    candidate = unusedCustom(width, colors, mode, choices, attempted);
+                }
+                puzzle = bestPuzzle;
+                chosen = bestRequest;
             } catch (CancellationException cancelled) {
                 return;
             } catch (RuntimeException error) {
@@ -523,20 +552,24 @@ public class MainActivity extends Activity {
                     LinearLayout actions = layout(false);
                     loading.addView(actions, -1, -2);
                     button(actions, "Back", false, this::menu);
-                    button(actions, "Retry", true, () -> play(request));
+                    button(actions, "Retry", true, () -> play(request, rotateMax));
                 });
                 return;
             }
             runOnUiThread(() -> {
                 if (isDestroyed() || activeRequest != request || loading.getParent() != root) return;
-                prefs.edit().putString(slot + "/layout", new JSONArray(puzzle.solution).toString()).apply();
-                open(puzzle, request);
+                // Store the accepted seed, not the first tried seed. Typed seeds and
+                // Continue use the exact saved request without anti-repeat selection.
+                activeRequest = chosen;
+                prefs.edit().putString(chosen.key() + "/layout", new JSONArray(puzzle.solution).toString()).apply();
+                open(puzzle, chosen);
             });
         });
     }
 
     private void open(Puzzle puzzle, PlayRequest request) {
         if (activeRequest != request) return;
+        pendingMaxRotation = false;
         int number = request.number, mode = request.mode;
         long code = request.seed;
         pending = null;
@@ -554,6 +587,11 @@ public class MainActivity extends Activity {
         if (number > 0) edit.putInt("campaign", Math.max(CampaignProgress.highestVisited(prefs.getAll()), number));
         if (number == 0) edit.putInt("custom-size", size).putInt("custom-pairs", pairs)
                 .putInt("custom-mode", mode).putLong("custom-seed", code);
+        if (number == 0 && mode == PlayRequest.MAX) {
+            String historyKey = RecentMax.key(request);
+            edit.putString(historyKey, RecentMax.remember(prefs.getString(historyKey, ""),
+                    SparseGenerator.geometry(size, puzzle.solution)));
+        }
         edit.apply();
         displayBoard();
     }
@@ -618,6 +656,7 @@ public class MainActivity extends Activity {
     private void advancePuzzle() {
         if (studioPlaying()) { studioBackFromGame(); return; }
         if (level > 0 && level < PlayRequest.MAX_CAMPAIGN_LEVEL) campaign(level + 1);
+        else if (level == 0 && difficulty == PlayRequest.MAX) playRandomMax(size, pairs, difficulty);
         else if (level == 0) {
             PlayRequest nextRequest;
             do {
@@ -803,6 +842,21 @@ public class MainActivity extends Activity {
         return new Random().nextInt(1000000000);
     }
 
+    private PlayRequest unusedCustom(int n, int colors, int mode, Random choices, Set<Long> attempted) {
+        for (int i = 0; i < 64; i++) {
+            PlayRequest request = PlayRequest.custom(n, colors, mode, choices.nextInt(1000000000));
+            if (!attempted.contains(request.seed) && !prefs.contains(request.key() + "/layout")
+                    && !prefs.contains(request.key())) return request;
+        }
+        return null;
+    }
+
+    private void playRandomMax(int n, int colors, int mode) {
+        PlayRequest request = unusedCustom(n, colors, mode, new Random(), Collections.emptySet());
+        if (request != null) play(request, true);
+        else Toast.makeText(this, "Could not choose a new seed. Try again.", Toast.LENGTH_SHORT).show();
+    }
+
     private PlayRequest savedCustom() {
         return PlayRequest.custom(prefs.getInt("custom-size", size), prefs.getInt("custom-pairs", pairs),
                 prefs.getInt("custom-mode", difficulty), prefs.getLong("custom-seed", seed));
@@ -837,10 +891,10 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar bar) {}
             public void onProgressChanged(SeekBar bar, int value, boolean user) {
                 int oldSize = selection[0];
-                boolean changedModes = PlayRequest.maxMode(oldSize) != PlayRequest.maxMode(value);
+                boolean changedModes = PlayRequest.customMaxMode(oldSize) != PlayRequest.customMaxMode(value);
                 if (selection[1] >= oldSize - 2) selection[1] += value - oldSize;
                 selection[0] = value;
-                selection[2] = PlayRequest.coerceMode(value, selection[2]);
+                selection[2] = PlayRequest.coerceCustomMode(value, selection[2]);
                 dimensions.setText(value + " × " + value);
                 updatePairs.run();
                 if (changedModes) setDifficultyChoices(difficulty, selection, updatePairs);
@@ -866,14 +920,16 @@ public class MainActivity extends Activity {
             String input = code.getText().toString();
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(code.getWindowToken(), 0);
-            play(PlayRequest.custom(selection[0], selection[1], selection[2],
+            if (input.isEmpty() && selection[2] == PlayRequest.MAX)
+                playRandomMax(selection[0], selection[1], selection[2]);
+            else play(PlayRequest.custom(selection[0], selection[1], selection[2],
                     input.isEmpty() ? randomSeed() : Long.parseLong(input)));
         });
     }
 
     private void setDifficultyChoices(LinearLayout container, int[] selection, Runnable updatePairs) {
         container.removeAllViews();
-        int max = PlayRequest.maxMode(selection[0]);
+        int max = PlayRequest.customMaxMode(selection[0]);
         Button[] buttons = new Button[max + 1];
         LinearLayout row = layout(false);
         container.addView(row, -1, -2);
@@ -900,10 +956,11 @@ public class MainActivity extends Activity {
             if (PlayRequest.sparseSupported(n, p, mode)) sparse.add(p);
         Map<Integer, Button> buttons = new LinkedHashMap<>();
         if (!sparse.isEmpty()) {
-            label(container, "Sparse · long routes", 13, MUTED);
+            label(container, mode == PlayRequest.MAX ? "Max · sparse, intricate routes" : "Sparse · long routes", 13, MUTED);
             LinearLayout row = layout(false);
             container.addView(row, -1, -2);
             for (int p : sparse) addPairButton(row, p, selection, buttons);
+            if (mode == PlayRequest.MAX) return;
             label(container, "Standard", 13, MUTED);
         }
         LinearLayout standard = layout(false);

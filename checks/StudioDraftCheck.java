@@ -17,6 +17,20 @@ public class StudioDraftCheck {
         StudioDraft copy=d.copy(); assert copy.placeDot(0,3); assert d.paths.get(0).equals(cells(0,3)) && !copy.canRedo();
         status(d.validate(60000),StudioDraft.Status.INCOMPLETE);
         d.clearColor(0); assert d.filled()==0; assert d.undo(); d.clear(); assert d.filled()==0; assert d.undo();
+        StudioDraft recovery=new StudioDraft(5,true,2);
+        route(recovery,0,cells(0,1,2)); route(recovery,1,cells(5,6));
+        List<List<Integer>> preClear=recovery.copy().paths;
+        recovery.clear(); assert recovery.filled()==0 && recovery.canUndo();
+        recovery.clear(); // No-op must not replace the snapshot with an empty board.
+        StudioDraft fresh=recovery.copy();
+        assert fresh.canUndo() && fresh.undo() && fresh.paths.equals(preClear);
+        assert fresh.redo() && fresh.filled()==0 && fresh.copy().canUndo();
+        assert recovery.undo() && recovery.paths.equals(preClear); // Same-editor control.
+        recovery.clear();
+        assert recovery.beginStroke(0,8); recovery.endStroke(true);
+        assert recovery.copy().canUndo(); // A canceled edit must preserve recovery.
+        route(recovery,0,cells(8,9));
+        assert !recovery.copy().canUndo(); // New work survives and supersedes the checkpoint.
         d=new StudioDraft(5,true,2);assert !d.placeDot(0,0);route(d,0,cells(0,1,2,7));route(d,1,cells(10,11));
         assert !d.beginStroke(0,11); assert d.beginStroke(0,7); assert !d.dragStroke(11); assert !d.dragStroke(13); assert !d.dragStroke(25);
         assert d.dragStroke(6); assert !d.dragStroke(11); assert d.dragStroke(7); assert d.paths.get(0).equals(cells(0,1,2,7)); d.endStroke(false);

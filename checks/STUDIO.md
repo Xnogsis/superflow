@@ -39,3 +39,10 @@ returns to the last autosaved draft instead.
 6. Rotate/relaunch during editing and after partial gameplay; the draft and play progress
    should survive. Rotate while a validation is in progress; old solver result must
    not overwrite new screen state. Search/filter/sort, delete a duplicate, reopen library.
+7. On disposable nonempty drafts in both modes, Clear all, return to My Levels,
+   reopen, and tap Undo; repeat with rotation and process restart. Check immediate
+   Undo, repeated Clear on an empty board, and Undo/Redo. A title edit should not
+   remove recovery. After a new board edit, reopen and check that Undo cannot
+   overwrite the newer work with the previous clear checkpoint. On an edited
+   playable level, revalidate/save the recovered original geometry and verify
+   progress remains in the original revision.

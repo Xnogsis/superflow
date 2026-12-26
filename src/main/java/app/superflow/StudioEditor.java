@@ -141,7 +141,7 @@ final class StudioEditor extends LinearLayout {
         clearColor=button("Clear color",false,()->mutate(()->draft.clearColor(selected)));
         addAction(erase,clearColor,false);
         Button clear=button("Clear all",false,()->new AlertDialog.Builder(getContext(),android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Clear the board?").setMessage("You can undo this change.")
+                .setTitle("Clear the board?").setMessage("You can undo this clear even after reopening the editor, until you make another board edit.")
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Clear",(dialog,which)->mutate(draft::clear)).show());
         addAction(erase,clear,true);

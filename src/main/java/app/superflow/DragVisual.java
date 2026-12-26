@@ -31,8 +31,7 @@ final class DragVisual {
             if(dx*(head%n-previous%n)<-.001) return corner(game,color,path,head,cx,cy,dx,dy,true,near);
             if(dy*(head/n-previous/n)<-.001) return corner(game,color,path,head,cx,cy,dx,dy,false,near);
         }
-        boolean horizontal = Math.abs(Math.abs(dx)-Math.abs(dy)) < .14
-                ? game.gesture.prefersHorizontal() : Math.abs(dx)>Math.abs(dy);
+        boolean horizontal = game.gesture.visualHorizontal(dx,dy);
         DragVisual primary=along(game,color,path,head,cx,cy,dx,dy,horizontal,near,false);
         if(primary!=null) return primary;
         DragVisual secondary=along(game,color,path,head,cx,cy,dx,dy,!horizontal,near,false);
@@ -92,6 +91,8 @@ final class DragVisual {
         boolean legal=shorten||game.dragPreviewAllowed(toward);
         if(!legal && (!blockedBump||game.connected(color)||path.contains(toward)))return null;
         double limit=legal&&near?MAX_TAIL:BLOCKED_TAIL;
+        if(legal&&near&&!shorten&&game.puzzle.terminal[toward]==color)
+            delta=game.gesture.endpointLead(delta,horizontal?dy:dx,horizontal);
         delta=Math.max(-limit,Math.min(limit,delta));
         return new DragVisual(color,cx+(horizontal?delta:0),cy+(horizontal?0:delta),shorten);
     }

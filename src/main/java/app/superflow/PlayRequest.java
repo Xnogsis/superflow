@@ -6,7 +6,7 @@ import java.time.LocalDate;
 final class PlayRequest {
     static final int BASE_CAMPAIGN_LEVELS = 60;
     static final int ADVANCED_MIN_SIZE = 8;
-    static final int HARD = 2, EXPERT = 3, MASTER = 4;
+    static final int HARD = 2, EXPERT = 3, MASTER = 4, MAX = 5;
     static final int ADVANCED_LEVELS_PER_MODE = 9;
     static final int MAX_CAMPAIGN_LEVEL = BASE_CAMPAIGN_LEVELS + 2 * ADVANCED_LEVELS_PER_MODE;
 
@@ -50,20 +50,39 @@ final class PlayRequest {
         return Math.max(0, Math.min(maxMode(size), mode));
     }
 
+    static int customMaxMode(int size) {
+        for (int colors = 3; colors <= 5; colors++)
+            if (sparseSupported(size, colors, MAX)) return MAX;
+        return maxMode(size);
+    }
+
+    static int coerceCustomMode(int size, int mode) {
+        return Math.max(0, Math.min(customMaxMode(size), mode));
+    }
+
     static boolean sparseSupported(int size, int colors, int mode) {
-        return size >= ADVANCED_MIN_SIZE && size <= 10 && colors >= 3 && colors <= 5
-                && colors < size - 2 && mode >= EXPERT && mode <= MASTER
-                && SparseGenerator.supports(size, colors, mode);
+        if (size < ADVANCED_MIN_SIZE || size > 10 || colors < 3 || colors > 5 || colors >= size - 2)
+            return false;
+        return mode == MAX ? SparseGenerator.supportsMax(size, colors)
+                : mode >= EXPERT && mode <= MASTER && SparseGenerator.supports(size, colors, mode);
     }
 
     static int coercePairs(int size, int colors, int mode) {
         if (sparseSupported(size, colors, mode)) return colors;
+        if (mode == MAX) {
+            int closest = -1;
+            for (int p = 3; p <= 5; p++)
+                if (sparseSupported(size, p, mode) && (closest == -1
+                        || Math.abs((long) p - colors) < Math.abs((long) closest - colors))) closest = p;
+            if (closest != -1) return closest;
+            throw new IllegalArgumentException("No certified Max pairs for this size");
+        }
         return Math.max(size - 2, Math.min(size, colors));
     }
 
     static PlayRequest custom(int width, int colors, int mode, long seed) {
         int size = Math.max(5, Math.min(10, width));
-        mode = coerceMode(size, mode);
+        mode = coerceCustomMode(size, mode);
         return new PlayRequest(0, size, coercePairs(size, colors, mode), mode, seed);
     }
 
@@ -83,7 +102,9 @@ final class PlayRequest {
         if (state == null || state.length != 5) return null;
         if (state[0] < -1 || state[0] > MAX_CAMPAIGN_LEVEL || state[1] < 5 || state[1] > 10
                 || state[2] < 3 || state[2] > state[1]
-                || state[3] < 0 || state[3] > maxMode((int) state[1])) return null;
+                || state[3] < 0 || state[3] > (state[0] == 0
+                    ? customMaxMode((int) state[1]) : maxMode((int) state[1]))) return null;
+        if (state[3] == MAX && !sparseSupported((int) state[1], (int) state[2], MAX)) return null;
         if (state[2] < state[1] - 2 && (state[0] != 0
                 || !sparseSupported((int) state[1], (int) state[2], (int) state[3]))) return null;
         return new PlayRequest((int) state[0], (int) state[1], (int) state[2], (int) state[3], state[4]);

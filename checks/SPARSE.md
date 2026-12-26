@@ -32,3 +32,29 @@ certified offline reserves without treating that timeout as a proof:
 The 8×8 four-pair Master example uses seed 0. Other seeds choose a certified
 reserve, apply symmetry/recoloring, and attempt bounded local mutation; a
 mutated board is used only after exact uniqueness and tier certification.
+
+## Max tier (mode 5, custom only)
+
+Max is separate from the existing Expert/Master modes and their saved seeds.
+It is currently offered only for 8×8/4, 8×8/5, 9×9/5 and 10×10/5. A candidate must
+have at least 65% mandatory detour, a longest route covering at least 33% of
+the grid, and at least 30% endpoint-free rectangular area. Its residual after
+the existing deterministic deduction/probe closure must cover at least 70% of
+cells and 75% of pairs. These are structural proxies, not human solve-time measurements. Not every
+single metric must increase across tiers: for example the 9×9 Max bank has a
+shorter median longest route (34% vs 39%) but a larger mandatory detour
+(68% vs 57%) than Master.
+
+MaxGeneratorCheck verifies each certified reserve, novel D4/color-independent
+geometry, replay determinism, bounded generation, the stricter gating, and
+gameplay. MaxRequestCheck verifies exact mode-5 save keys and recent geometry
+ranking. Random/Next Max tries at most four seeds, prefers one absent from the
+eight most recent canonical layouts in that configuration, and falls back to the
+least recently seen sampled layout if necessary. Explicit seed/Continue replay
+the selected board exactly. Older Expert/Master and dense/Campaign/Daily
+requests retain their original generation and save keys.
+
+New reserve routes were independently generated from Superflow's own
+partitions, not copied from a third-party puzzle pack. To verify offline with
+the independent SAT checker (Python dependency documented in that script),
+run `PYTHONPATH=checks python checks/max_sat_certify.py`.

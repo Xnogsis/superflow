@@ -238,9 +238,9 @@ final class Board extends View {
         return row * n + col;
     }
 
-    private void trace(float px, float py) {
-        if (unit > 0) DragTracker.trace(game, (lastX - left) / unit, (lastY - top) / unit,
-                (px - left) / unit, (py - top) / unit);
+    private void trace(float px, float py,long eventTime) {
+        if (unit > 0) DragTracker.traceTimed(game, (lastX - left) / unit, (lastY - top) / unit,
+                (px - left) / unit, (py - top) / unit,eventTime);
         lastX = px;
         lastY = py;
     }
@@ -275,6 +275,7 @@ final class Board extends View {
             if (cell < 0 || game.won()) return false;
             clearPreview();
             game.begin(cell);
+            game.gesture.beginTimed(event.getEventTime());
             resetInk();
             dragPointer = game.dragColor() >= 0 ? event.getPointerId(0) : -1;
             pulse(game.puzzle.terminal[cell]);
@@ -294,9 +295,9 @@ final class Board extends View {
             }
             DragHaptics.State before = DragHaptics.capture(game);
             for (int i = 0; i < event.getHistorySize(); i++) {
-                trace(event.getHistoricalX(index,i), event.getHistoricalY(index,i));
+                trace(event.getHistoricalX(index,i), event.getHistoricalY(index,i),event.getHistoricalEventTime(i));
             }
-            trace(event.getX(index), event.getY(index));
+            trace(event.getX(index), event.getY(index),event.getEventTime());
             if (action == MotionEvent.ACTION_UP) game.completeAdjacentEndpoint();
             feedback(haptics.transition(before, DragHaptics.capture(game), event.getEventTime()));
             if (action == MotionEvent.ACTION_UP) {
